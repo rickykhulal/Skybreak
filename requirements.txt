@@ -1,0 +1,5 @@
+# OpenCV's contrib wheel includes the entire cv2 API and GUI. Use a single OpenCV wheel.
+numpy==2.2.6
+Pillow==13.0.0
+opencv-contrib-python==4.12.0.88
+mediapipe==0.10.35

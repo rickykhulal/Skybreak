@@ -1,0 +1,38 @@
+{
+  "camera": 0,
+  "width": 640,
+  "height": 480,
+  "fps": 30,
+  "ports": {"control": 5005, "preview": 5006, "command": 5007},
+  "preview_fps": 15,
+  "primary": "auto",
+  "second_hand": true,
+  "min_detection": 0.55,
+  "min_presence": 0.52,
+  "min_tracking": 0.55,
+  "min_luma": 48,
+  "calibration_s": 3.0,
+  "steady_distance": 0.045,
+  "steady_degrees": 12.0,
+  "lost_s": 1.5,
+  "max_age_ms": 180,
+  "smoothing": 0.62,
+  "dead_zone": 0.10,
+  "sensitivity": {"roll": 1.0, "pitch": 1.0, "yaw": 1.0},
+  "range": {"tilt": 36.0, "vertical": 0.20, "horizontal": 0.25},
+  "axes": {"tilt": "roll", "vertical": "pitch", "horizontal": "yaw"},
+  "pinch_ratio": 0.34,
+  "push_ratio": 1.36,
+  "swipe_width": 0.16,
+  "swipe_window_s": 0.30,
+  "swipe_cooldown_s": 0.60,
+  "dwell_ms": 30,
+  "primary_map": {
+    "open": "throttle_up", "fist": "throttle_down", "pinch": "gun",
+    "peace": "missile", "thumbs_up": "gear", "push": "boost", "neutral": ""
+  },
+  "secondary_map": {
+    "open": "flare", "fist": "lock", "swipe_left": "prev", "swipe_right": "next",
+    "pinch": "", "peace": "", "thumbs_up": "", "neutral": ""
+  }
+}

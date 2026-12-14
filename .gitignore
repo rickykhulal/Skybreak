@@ -1,0 +1,8 @@
+.tools/
+.venv/
+**/.godot/
+**/__pycache__/
+*.log
+build/
+*.tmp
+game/world/.qa/

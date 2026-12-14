@@ -1,0 +1,304 @@
+extends "res://ui/ink.gd"
+# Retained hit regions share the exact drawing coordinates of the menu.
+var page="home"
+var history=[]
+var choice=0
+var cursor=0
+var items=[]
+var elapsed=0.
+var sliding=""
+var slide_rect=Rect2()
+var section=0
+var focus_was_mouse=false
+var hover=Vector2(-1,-1)
+var s
+const OPTIONS={"quality":["Low","Medium","High","Ultra"],"time":["Dawn","Noon","Sunset","Night","Cycle"],"weather":["Clear","Overcast","Rain","Fog","Storm"],"difficulty":["Arcade","Normal","Realistic"],"fps":[30,45,60,75,90,120,144]}
+const SLIDERS={"roll":[.25,2.],"pitch":[.25,2.],"yaw":[.25,2.],"scale":[.5,1.],"master":[0.,1.],"music":[0.,1.],"sfx":[0.,1.]}
+const FIELDS=[[["Quality","quality"],["Render scale","scale"],["Frame cap","fps"],["Time of day","time"],["Weather","weather"],["Sun shadows","shadows"],["Ambient occlusion","ssao"],["Bloom","bloom"],["Motion blur","blur"],["Tone mapping","tonemap"],["Lens flare","lens"],["Film grain","grain"],["Camera shake","shake"]],[["Flight model","difficulty"],["Gesture input","gestures"],["Camera preview","preview"],["Roll sensitivity","roll"],["Pitch sensitivity","pitch"],["Yaw sensitivity","yaw"]],[["Master","master"],["Music","music"],["Flight + radio","sfx"]]]
+
+func setup(g):
+	super.setup(g)
+	s=g.settings
+
+func show_page(p,remember=false):
+	if remember: history.append([page,cursor])
+	else: history.clear()
+	page=p
+	cursor=0
+	elapsed=0.
+	sliding=""
+	items.clear()
+	focus_was_mouse=false
+	queue_redraw()
+
+func back():
+	if history:
+		var last=history.pop_back()
+		page=last[0]
+		cursor=last[1]
+		items.clear()
+		elapsed=0.
+	elif game.state=="pause": game.resume_game()
+	elif game.state=="result": game.home()
+	elif page=="home": show_page("quit",true)
+
+func toggle_help():
+	if page=="help":
+		back()
+		if page=="pause": game.resume_game()
+	else: show_page("help",true)
+
+func change(k,direction=1):
+	if k in SLIDERS: s[k]=clampf(s[k]+direction*.05,SLIDERS[k][0],SLIDERS[k][1])
+	elif k in OPTIONS:
+		var values=OPTIONS[k]
+		var n=values.find(int(s[k])) if k=="fps" else int(s[k])
+		n=posmod(n+direction,values.size())
+		if k=="quality": game.graphics.preset(n)
+		else: s[k]=values[n] if k=="fps" else n
+	else: s[k]=not s[k]
+	game.graphics.apply()
+	game.save_settings()
+
+func activate(key,direction=1):
+	game.sound.play_event("click")
+	var value=key.get_slice("/",1)
+	match key.get_slice("/",0):
+		"brief": choice=int(value); show_page("briefing",true)
+		"fly": game.start(choice)
+		"next": choice=game.mission.id+1; show_page("briefing",true)
+		"again": game.start(game.mission.id)
+		"resume": game.resume_game()
+		"home": game.home()
+		"end": game.finish(true,"Sortie ended by pilot")
+		"exit": game.shutdown()
+		"back": back()
+		"buy":
+			if game.pilot.buy(value):
+				game.fit_player()
+				game.notify(value.capitalize()+" equipped")
+			else: game.notify("Upgrade at maximum" if game.pilot.level_of(value)==4 else "Insufficient credits")
+		"set": change(value,direction)
+		"section": section=int(value); cursor=section; items.clear()
+		"calibrate": game.calibrate()
+		_: show_page(key,true)
+
+func adjust_slide(x):
+	var ratio=clampf((x-slide_rect.position.x)/slide_rect.size.x,0,1)
+	s[sliding]=snappedf(lerpf(SLIDERS[sliding][0],SLIDERS[sliding][1],ratio),.01)
+	if sliding=="scale": game.get_viewport().scaling_3d_scale=s.scale
+
+func handle(e):
+	if not page: return
+	if e is InputEventMouse:
+		hover=e.position
+		if e is InputEventMouseMotion and sliding:
+			adjust_slide(e.position.x)
+			return
+		if e is InputEventMouseButton and not e.pressed:
+			if sliding: sliding=""; game.save_settings()
+			return
+		for i in items.size():
+			var item=items[i]
+			if not item[0].has_point(hover): continue
+			focus_was_mouse=true
+			cursor=i
+			if e is InputEventMouseButton and e.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+				if item[2].has_area() and item[2].grow(10).has_point(hover):
+					sliding=item[1].get_slice("/",1)
+					slide_rect=item[2]
+					adjust_slide(e.position.x)
+				else: activate(item[1],-1 if e.button_index==MOUSE_BUTTON_RIGHT else 1)
+			return
+		return
+	var k=0
+	if e is InputEventKey and e.pressed and not e.echo: k=e.keycode
+	elif e is InputEventJoypadButton and e.pressed: k={JOY_BUTTON_A:KEY_ENTER,JOY_BUTTON_B:KEY_ESCAPE,JOY_BUTTON_DPAD_UP:KEY_UP,JOY_BUTTON_DPAD_DOWN:KEY_DOWN,JOY_BUTTON_DPAD_LEFT:KEY_LEFT,JOY_BUTTON_DPAD_RIGHT:KEY_RIGHT,JOY_BUTTON_START:KEY_ENTER}.get(e.button_index,0)
+	if k==KEY_ESCAPE: back(); return
+	if not items or not k: return
+	focus_was_mouse=false
+	if k in [KEY_DOWN,KEY_TAB,KEY_UP]: cursor=posmod(cursor+(-1 if k==KEY_UP else 1),items.size())
+	elif k in [KEY_RIGHT,KEY_LEFT] and items[cursor][1].begins_with("set/"): activate(items[cursor][1],1 if k==KEY_RIGHT else -1)
+	elif k in [KEY_ENTER,KEY_KP_ENTER,KEY_SPACE]: activate(items[cursor][1])
+
+func region(r,key,slide=Rect2()):
+	items.append([r,key,slide])
+	return items.size()-1==cursor
+
+func button(x,y,w,h,txt,key,primary=false,tag=""):
+	var hot=region(Rect2(x,y,w,h),key)
+	var fill=GOLD if hot else (Color(.1,.19,.26,.85) if primary else Color(.03,.075,.12,.74))
+	var fg=DARK if hot else WHITE
+	var inset=12.
+	draw_colored_polygon([Vector2(x,y),Vector2(x+w,y),Vector2(x+w,y+h-inset),Vector2(x+w-inset,y+h),Vector2(x,y+h)],fill)
+	if not hot:
+		line(Vector2(x,y+h),Vector2(x+w-inset,y+h),LINE)
+		if primary: box(x,y,4,h,GOLD)
+	var pad=24 if not hot else 31
+	label(x+pad,y+h*.5+8,txt,23,fg)
+	if tag: micro(x+w-22,y+h*.5+5,tag,DARK if hot else DIM,15,2)
+	else:
+		var p=Vector2(x+w-31,y+h*.5)
+		draw_polyline([p+Vector2(-4,-7),p+Vector2(3,0),p+Vector2(-4,7)],fg,2.5,true)
+
+func _draw():
+	items.clear()
+	if not page: return
+	elapsed+=get_process_delta_time()
+	var compact=page in ["home","campaign","briefing","hangar"]
+	if compact:
+		# A single interpolated scrim lets the aircraft and live sky show through.
+		var a=Color(.012,.038,.071,.96)
+		var b=Color(.023,.059,.097,.0)
+		draw_polygon([Vector2(0,0),Vector2(910,0),Vector2(1050,900),Vector2(0,900)],[a,b,b,a])
+		if page!="home": box(0,0,683,900,Color(.02,.05,.083,.74))
+	else: box(0,0,1600,900,Color(.017,.042,.074,.916))
+	draw_polygon([Vector2(0,612),Vector2(1600,612),Vector2(1600,900),Vector2(0,900)],[Color(0,0,0,0),Color(0,0,0,0),SHADE,SHADE])
+	crest(Vector2(110,65),28,GOLD)
+	micro(157,71,"N O R T H S T A R    /    A I R   W I N G",WHITE,15)
+	var p=game.pilot
+	box(1185,39,333,53,Color(.023,.06,.095,.78))
+	micro(1206,72,p.rank_name().to_upper()+"  ·  %d XP"%p.data.xp,WHITE,16)
+	micro(1498,72,"%d CR"%p.data.credits,GOLD,16,2)
+	bar(1185,90,333,3,(p.data.xp%500)/500.,GOLD)
+	var dy=13.*exp(-elapsed*14.)
+	draw_set_transform(Vector2(0,dy))
+	match page:
+		"home":
+			title(72,257,"SKYBREAK",132)
+			box(86,286,51,3,GOLD)
+			micro(157,293,"COMBAT FLIGHT SIMULATOR",GOLD,18)
+			var rows=[["Campaign","campaign","01"],["Dogfight Arena","brief/7","02"],["Free Flight","brief/6","03"],["Flight School","brief/8","04"],["Hangar","hangar","05"],["Settings","settings","06"]]
+			for i in rows.size():
+				var row=rows[i]
+				button(85,353+i*66,384,58,row[0],row[1],i==0,row[2])
+			var r=region(Rect2(85,757,140,44),"quit")
+			micro(87,785,"EXIT GAME",GOLD if r else DIM,16)
+			micro(1506,733,"ACTIVE AIRCRAFT",WHITE,15,2,true)
+			title(1506,783,p.data.selected.to_upper(),51,WHITE,2)
+			box(1522,720,4,62,GOLD)
+		"campaign":
+			title(80,191,"CAMPAIGN",76)
+			micro(86,231,"ARCHIPELAGO   /   MISSION SELECT",GOLD,17)
+			for i in 6:
+				var data=game.mission.DATA[i]
+				button(85,274+i*77,520,68,"0%d     %s"%[i+1,data.name],"brief/"+str(i),i in p.data.cleared,"CLEARED" if i in p.data.cleared else data.kind)
+			button(85,756,174,47,"Back","back")
+		"briefing":
+			var data=game.mission.DATA[choice]
+			micro(86,181,"FLIGHT BRIEFING    /    "+data.kind,GOLD,16)
+			title(80,266,data.name.to_upper(),73)
+			var y=para(86,326,data.brief,514,24)
+			micro(86,y+43,"OBJECTIVE",CYAN,16)
+			y=para(86,y+82,data.objective,515,22)
+			micro(86,y+36,p.data.selected.to_upper()+"   /   "+OPTIONS.difficulty[s.difficulty].to_upper(),DIM,17)
+			if choice==7: records(86,600)
+			button(85,701,330,66,"Launch flight","fly",true)
+			button(431,701,170,66,"Back","back")
+		"hangar": hangar()
+		"pause","quit","result": modal()
+		"help": guide()
+		"settings": settings_view()
+	draw_set_transform(Vector2.ZERO)
+	line(Vector2(85,823),Vector2(1516,823),LINE)
+	var status=game.input.status
+	var tracked=status=="tracking"
+	draw_circle(Vector2(93,856),5,CYAN if tracked else GOLD)
+	micro(113,862,"KEYBOARD  +  "+("HANDS ONLINE" if tracked else "TRACKER "+status.to_upper()),WHITE,15)
+	micro(1516,862,"F1   CONTROLS      /      F11   FULLSCREEN      /      ENTER   SELECT",WHITE,15,2)
+	if game.notice_time>0:
+		box(510,761,590,49,SHADE)
+		label(805,793,game.notice,20,GOLD,BODY,1)
+	if elapsed<.16: box(0,0,1600,900,Color(.01,.03,.05,.36*(1.-elapsed/.16)))
+
+func hangar():
+	var p=game.pilot
+	title(80,185,"HANGAR",72)
+	micro(86,221,"AIRCRAFT    /    BUY OR EQUIP",GOLD,16)
+	for i in 4:
+		var kind=p.HANGAR[i]
+		var price="%d CR"%p.COSTS[i] if kind not in p.data.owned else ("ACTIVE" if kind==p.data.selected else "OWNED")
+		button(85,242+i*57,522,50,kind+"   /   "+["Balanced","Agile","Fast","Armored"][i],"buy/"+kind,false,price)
+	micro(86,507,"FLEET UPGRADES    /    FOUR LEVELS",GOLD,16)
+	var keys=["speed","armor","missiles","flares"]
+	for i in 4:
+		var k=keys[i]
+		var lvl=p.level_of(k)
+		button(85,526+i*54,522,46,k.capitalize()+"     "+str(lvl)+" / 4","buy/"+k,false,"MAX" if lvl>=4 else "%d CR"%p.price(k))
+	button(85,756,174,47,"Back","back")
+
+func records(x,y):
+	micro(x,y,"ARENA    /    PERSONAL BESTS",CYAN,15)
+	var a=game.pilot.data.scores
+	for i in 5: micro(x+i*102,y+36,"%05d"%a[i] if i<a.size() else "-----",WHITE,18)
+
+func modal():
+	var m=game.mission
+	match page:
+		"quit":
+			title(800,367,"EXIT SKYBREAK?",83,WHITE,1)
+			button(547,457,245,62,"Stay","back",true)
+			button(807,457,245,62,"Exit game","exit")
+		"pause":
+			micro(800,183,m.full_name().to_upper(),GOLD,18,1)
+			title(800,271,"FLIGHT PAUSED",81,WHITE,1)
+			var rows=[["Resume","resume"],["Restart","again"],["Settings","settings"],["Controls","help"],["End flight","end"] if m.id in [6,7] else ["Main menu","home"]]
+			for i in rows.size(): button(586,327+i*73,428,62,rows[i][0],rows[i][1])
+		"result":
+			micro(800,193,"DEBRIEF   /   "+m.full_name().to_upper(),GOLD,18,1)
+			title(800,302,("FLIGHT COMPLETE" if m.id in [6,7] else "MISSION COMPLETE") if m.won else "AIRCRAFT LOST" if game.flight.hp<=0 or game.flight.crashed else "MISSION FAILED",87,WHITE,1)
+			label(800,361,m.result,24,DIM,BODY,1)
+			var data=[["SCORE",m.score],["DESTROYED",game.combat.kills],["XP EARNED",game.pilot.payout[0]],["CREDITS",game.pilot.payout[1]]]
+			for i in 4:
+				var x=460+i*224
+				micro(x,450,data[i][0],CYAN,16,1)
+				title(x,517,str(data[i][1]),58,WHITE,1)
+			if m.id==7: records(570,578)
+			var next=m.won and m.id<5
+			if next: button(392,662,262,63,"Next mission","next",true)
+			button(671 if next else 520,662,262,63,"Fly again","again")
+			button(950 if next else 799,662,262,63,"Main menu","home")
+
+func settings_view():
+	title(83,185,"SETTINGS",76)
+	for i in 3:
+		button(518+i*247,127,232,61,["Graphics","Controls","Audio"][i],"section/"+str(i),i==section,"ON" if i==section else "")
+	micro(86,254,"SELECT TO CYCLE    /    DRAG TO ADJUST    /    LEFT OR RIGHT ARROW TO FINE-TUNE",DIM,15)
+	for i in FIELDS[section].size():
+		var field=FIELDS[section][i]
+		var x=85+int(i/7)*735
+		var y=280+(i%7)*63
+		var k=field[1]
+		var slide=Rect2(x+304,y+20,251,12) if k in SLIDERS else Rect2()
+		var hot=region(Rect2(x,y,695,55),"set/"+k,slide)
+		box(x,y,695,55,Color(.17,.27,.35,.76) if hot else SHADE)
+		if hot: box(x,y,4,55,GOLD)
+		label(x+20,y+35,field[0],22,WHITE)
+		var txt=""
+		if k in SLIDERS:
+			var v=inverse_lerp(SLIDERS[k][0],SLIDERS[k][1],s[k])
+			bar(slide.position.x,y+25,251,4,v,GOLD)
+			draw_circle(Vector2(slide.position.x+251*v,y+27),8,WHITE)
+			txt="%d%%"%roundi(s[k]*100)
+		elif k in OPTIONS: txt=str(int(s[k])) if k=="fps" else OPTIONS[k][int(s[k])]
+		else: txt="On" if s[k] else "Off"
+		micro(x+668,y+35,txt.to_upper(),GOLD if hot else CYAN,19,2)
+	if section==1:
+		micro(860,320,"CAMERA    /    "+game.input.status.to_upper(),GOLD,18)
+		para(860,386,"Hold one relaxed hand steady for three seconds. Keep the palm facing the camera. Keyboard inputs always take priority on the axes you move.",520,23)
+		bar(860,531,495,7,game.input.packet.get("cal",0),CYAN)
+		button(860,572,375,59,"Recalibrate","calibrate",false,"J")
+	button(85,746,218,56,"Back","back")
+
+func guide():
+	title(80,183,"FLIGHT CONTROLS",72)
+	micro(86,234,"PRIMARY HAND",GOLD,18)
+	micro(582,234,"KEYBOARD",GOLD,18)
+	micro(974,234,"ACTION",GOLD,18)
+	var rows=[["Tilt wrist left / right","A / D","Bank left / right"],["Move down / up","W / S","Nose down / up"],["Move left / right","Q / E","Rudder left / right"],["Open palm / fist","Shift / Ctrl","Power up / brake"],["Pinch / peace sign","Space / F","Fire guns / launch when locked"],["Thumbs up / push forward","G / B","Landing gear / boost"],["Second hand fist / palm","R / C","Select target / flares"],["Second hand swipe","[  /  ]","Change pinch weapon"],["Camera controls","J / I","Recalibrate / show preview"],["Flight views","V / M / Tab","Change camera / map / mission"],["System","Esc or P / F3","Pause / telemetry"],["Bombing run","H","Drop over gold objective"]]
+	for i in rows.size():
+		var y=278+i*38
+		if i%2==0: box(82,y-26,1436,37,Color(.48,.7,.9,.072))
+		for j in 3: label([96,582,974][j],y,rows[i][j],21,CYAN if j==1 else WHITE)
+	button(85,751,226,52,"Back","back")
+	micro(358,786,"Hold your hand steady for 3 seconds to calibrate. Level assist starts after 1.5 seconds of hand loss.",DIM,16)
