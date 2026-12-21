@@ -84,12 +84,18 @@ func step(dt,c,ground):
 	var rate_limit = (limit-1.0)*grav/maxf(30,speed)
 	var rate = minf(cfg.pitch_rate*authority,rate_limit)
 	roll = wrapf(roll+rates.y*cfg.roll_rate*authority*dt,-PI,PI)
-	if absf(a.y)<0.025 and level<2: roll = lerp_angle(roll,0,dt*[1.6,0.58,0][level])
+	# Keep the bank while pitching through a turn. Arcade recenters after the
+	# player releases both axes. Normal only recenters a shallow bank, which
+	# leaves larger banks stable when the player releases the controls.
+	if absf(a.y)<0.025 and absf(a.x)<0.025 and level<2:
+		var bank_angle = absf(wrapf(roll,-PI,PI))
+		if level == 0 or bank_angle < deg_to_rad(25.0):
+			roll = lerp_angle(roll,0,dt*[1.6,0.58][level])
 	var bank = sin(roll)
 	var turn = bank*grav*[5.8,4.4,2.7][level]/maxf(65,speed)
 	heading = wrapf(heading+(turn+rates.z*minf(cfg.yaw_rate*authority,rate_limit)+rates.x*bank*rate)*dt,-PI,PI)
 	pitch += rates.x*cos(roll)*rate*dt
-	if level == 0 and absf(a.x)<0.02: pitch = lerpf(pitch,0,dt*0.5)
+	if level<2 and absf(a.x)<0.02: pitch = lerpf(pitch,0,dt*[0.5,0.22][level])
 	if pos.y > cfg.ceiling: pitch = move_toward(pitch,-0.12,dt*0.38)
 	pitch = clampf(pitch,-1.39,1.39)
 	aoa = pitch-path_pitch
