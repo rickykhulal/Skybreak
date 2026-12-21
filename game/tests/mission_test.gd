@@ -123,6 +123,14 @@ func run():
 	begin(5)
 	mission.focus.hp = 0
 	completed(true)
+	begin(5)
+	mission.focus.hp = mission.focus.max_hp * 0.4
+	mission.tick(0.1)
+	check("below half strength" in mission.objective, "carrier damage feedback")
+	mission.tick(0.1)
+	check(mission.feedback_stage == 1, "carrier damage feedback is one-shot")
+	mission.focus.hp = 0
+	completed(true)
 	begin(6)
 	mission.tick(2000)
 	check(state == "playing" and squad.units.is_empty(), "free flight stays clear")
@@ -134,7 +142,24 @@ func run():
 	var saved_score = score
 	mission.tick(tuning.mission.arena_break)
 	check(mission.wave == 2 and mission.hostile_count() == 3 and score == saved_score, "second wave")
+	settings.gestures = false
 	begin(8)
+	check("Mouse aim" in mission.info().brief, "mouse flight guidance")
+	check("GESTURE" not in mission.objective.to_upper() and "KEYBOARD" in mission.objective.to_upper(), "keyboard-first training copy")
+	var hidden_gestures = true
+	for lesson_index in mission.LESSON_COUNT:
+		var lesson_text: String = mission.lesson_text(lesson_index)
+		hidden_gestures = hidden_gestures and "GESTURE" not in lesson_text.to_upper() and lesson_text.length() <= 70
+	check(hidden_gestures, "all disabled-gesture lessons remain concise")
+	settings.gestures = true
+	begin(8)
+	check("GESTURE" in mission.objective.to_upper(), "gesture training copy when enabled")
+	var enabled_gestures = true
+	for lesson_index in mission.LESSON_COUNT:
+		var lesson_text: String = mission.lesson_text(lesson_index)
+		enabled_gestures = enabled_gestures and "GESTURE" in lesson_text.to_upper() and lesson_text.length() <= 70
+	check(enabled_gestures, "all enabled-gesture lessons remain concise")
+	settings.gestures = false
 	mission.tick(3.1)
 	check(mission.stage == 1, "keyboard start")
 	for cmd in [{"roll":1}, {"roll":-1}, {"pitch":1}, {"pitch":-1}, {"yaw":1}, {"yaw":-1},

@@ -28,28 +28,10 @@ const DATA = [
 	"brief":"Survive increasingly large formations. Each cleared wave earns a resupply and a score bonus. The best five runs stay on your pilot record.",
 	"objective":"Clear each wave to resupply and build your score."},
 	{"name":"Flight School", "kind":"TRAINING", "time":0,
-	"brief":"Calibrate a relaxed hand, then try each command. The keyboard alternatives also count. The exercises are untimed.",
-	"objective":"Hold one hand still for 3 seconds or wait on keyboard."}
+	"brief":"Start with keyboard, then try a gamepad. To steer with the mouse, enable Mouse aim in Controls and move the cursor. Gesture tips appear only while hand input is enabled. Exercises are untimed.",
+	"objective":"Keyboard: wait 3 seconds. Gamepad: release the stick."}
 ]
-const LESSONS = [
-	"Hold one hand still for 3 seconds or wait on keyboard.",
-	"Tilt your wrist right to bank, or tap D.",
-	"Tilt your wrist left to bank back, or tap A.",
-	"Lift your hand to raise the nose, or tap S.",
-	"Lower your hand to dip the nose, or tap W.",
-	"Move your hand right to yaw, or tap E.",
-	"Move your hand left to yaw back, or tap Q.",
-	"Open all five fingers to accelerate, or hold Shift.",
-	"Make a fist to ease off the throttle, or hold Ctrl.",
-	"Push your hand toward the camera to boost, or press B.",
-	"Give a thumbs-up to move the landing gear, or press G.",
-	"Pinch thumb and index finger to fire, or hold Space.",
-	"Make a fist with your second hand to select a drone, or tap R.",
-	"Raise index and middle fingers in a V, or press F.",
-	"Open your second hand for flares, or press C.",
-	"Swipe your second hand left or right, or tap [ or ].",
-	"Rest your hands for 2 seconds to try level assist, or wait."
-]
+const LESSON_COUNT = 17
 const GATE_X = [0, 85, 155, 30, -140, -70]
 var game
 var id = 6
@@ -70,6 +52,7 @@ var focus = {}
 var previous = Vector3.ZERO
 var roster = []
 var cargo_departure = 0.0
+var feedback_stage = 0
 
 func setup(g):
 	game = g
@@ -87,6 +70,8 @@ func begin(which):
 	complete = false
 	result = ""
 	objective = DATA[id].objective
+	if id == 8: objective = lesson_text(0)
+	feedback_stage = 0
 	protected = {}
 	focus = {}
 	markers.clear()
@@ -255,6 +240,10 @@ func tick(dt):
 			markers[0] = focus.pos
 			if focus.hp <= 0: end(true, "Leviathan is down. The sky is clear.")
 			elif time >= limit: end(false, "Leviathan left the airspace.")
+			elif focus.hp <= focus.max_hp * 0.5 and feedback_stage == 0:
+				feedback_stage = 1
+				objective = "Leviathan is below half strength. Keep pressure on the carrier."
+				game.notify("Leviathan is breaking apart. Stay on the carrier.")
 		7:
 			if remaining == 0:
 				if arena_clock < 0:
@@ -296,14 +285,47 @@ func _training():
 	stage += 1
 	elapsed_step = 0.0
 	game.combat.score += 25
-	if stage >= LESSONS.size():
+	if stage >= LESSON_COUNT:
 		end(true, "All flight-school exercises completed.")
 		return
 	if stage == 12:
 		var drone = _spawn("Wasp", game.flight.pos - game.flight.basis.z * 1400, "drone")
 		drone.name = "TRAINER"
 	game.sound.play_event("click")
-	objective = LESSONS[stage]
+	objective = lesson_text(stage)
+
+func lesson_text(index: int) -> String:
+	var base := [
+		"Wait 3 sec: keyboard / release stick.",
+		"Bank right: D / left stick right.",
+		"Bank left: A / left stick left.",
+		"Nose up: S / left stick up.",
+		"Nose down: W / left stick down.",
+		"Yaw right: E / right stick right.",
+		"Yaw left: Q / right stick left.",
+		"Throttle up: Shift / RT.",
+		"Throttle down: Ctrl / LT.",
+		"Boost: B / RB.",
+		"Gear: G / LB.",
+		"Guns: Space / A.",
+		"Lock: R / X.",
+		"Missile: F / B.",
+		"Flares: C / Y.",
+		"Weapon: [ ] / D-pad.",
+		"Assist: wait 2 sec / release stick."
+	]
+	var text: String = base[clampi(index, 0, base.size() - 1)]
+	if bool(game.settings.get("gestures", false)):
+		var gesture := [
+			" Gesture: steady hand.", " Gesture: tilt wrist right.", " Gesture: tilt wrist left.",
+			" Gesture: lift hand.", " Gesture: lower hand.", " Gesture: move hand right.",
+			" Gesture: move hand left.", " Gesture: open hand.", " Gesture: make a fist.",
+			" Gesture: push hand forward.", " Gesture: thumbs-up.", " Gesture: pinch.",
+			" Gesture: second-hand fist.", " Gesture: V sign.", " Gesture: open second hand.",
+			" Gesture: swipe second hand.", " Gesture: rest both hands."
+		]
+		text += gesture[clampi(index, 0, gesture.size() - 1)]
+	return text
 
 func end(success, why):
 	if complete: return
@@ -329,5 +351,5 @@ func annotate():
 		7:
 			if arena_clock > 0: return "NEXT WAVE IN %ds" % ceili(arena_clock)
 			return "WAVE %02d   •   CONTACTS %d" % [wave, hostile_count()]
-		8: return "EXERCISE %02d / %02d" % [mini(stage + 1, LESSONS.size()), LESSONS.size()]
+		8: return "EXERCISE %02d / %02d" % [mini(stage + 1, LESSON_COUNT), LESSON_COUNT]
 	return "FLIGHT TIME %02d:%02d" % [int(time / 60), int(time) % 60]

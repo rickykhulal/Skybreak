@@ -13,6 +13,7 @@ func _initialize():
 	var input=preload("res://core/input.gd").new()
 	input.settings={"dead_zone":0.2,"response_curve":2.0}
 	input.bindings=input.DEFAULT_BINDINGS.duplicate(true)
+	check(input.bindings.pad_axes.pitch==[JOY_AXIS_LEFT_Y,-1.0],"left stick up commands nose up by default")
 	check(is_equal_approx(input.shape_axis(0.1),0.0),"controller axis stays inside the dead zone")
 	check(is_equal_approx(input.shape_axis(0.6),0.25),"response curve applies after dead zone")
 	check(is_equal_approx(input.shape_axis(-0.6),-0.25),"response curve preserves negative direction")

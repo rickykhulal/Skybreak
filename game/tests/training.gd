@@ -23,6 +23,10 @@ func run():
 	root.add_child(g)
 	g.panel.activate("brief/8")
 	g.panel.activate("fly")
+	for frame in 60:
+		await process_frame
+		if g.state=="playing": break
+	check(g.state=="playing", "Flight School launch")
 	var taps=[KEY_D,KEY_A,KEY_S,KEY_W,KEY_E,KEY_Q,KEY_SHIFT,KEY_CTRL,KEY_B,KEY_G,KEY_SPACE,KEY_R,KEY_F,KEY_C,KEY_BRACKETRIGHT]
 	var start=Time.get_ticks_msec()
 	var times=[]

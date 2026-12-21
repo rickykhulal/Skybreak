@@ -32,7 +32,7 @@ const DEFAULT_BINDINGS = {
 		"boost": KEY_B, "gear": KEY_G, "prev": KEY_BRACKETLEFT, "next": KEY_BRACKETRIGHT
 	},
 	"pad_axes": {
-		"pitch": [JOY_AXIS_LEFT_Y, 1.0],
+		"pitch": [JOY_AXIS_LEFT_Y, -1.0],
 		"roll": [JOY_AXIS_LEFT_X, 1.0],
 		"yaw": [JOY_AXIS_RIGHT_X, 1.0],
 		"throttle": {"positive": JOY_AXIS_TRIGGER_RIGHT, "negative": JOY_AXIS_TRIGGER_LEFT}
