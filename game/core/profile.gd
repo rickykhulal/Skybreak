@@ -1,5 +1,7 @@
 extends RefCounted
 
+const SAVE_VERSION = 2
+const SAVE_STORE = preload("res://core/save_store.gd")
 const HANGAR = ["Kestrel","Wasp","Vector","Talon"]
 const COSTS = [0,350,750,1200]
 const STATS = [[1.0,1.0,1.0],[0.97,1.25,0.94],[1.18,1.08,1.0],[1.12,1.02,1.34]]
@@ -9,9 +11,9 @@ var path = "user://pilot.json"
 var payout = [0,0]
 
 func load_profile():
-	if not FileAccess.file_exists(path): return
-	var v = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if typeof(v)!=TYPE_DICTIONARY: return
+	var result = SAVE_STORE.read_json(path,SAVE_VERSION)
+	if not result.found: return
+	var v = result.data
 	for key in ["xp","credits"]:
 		if typeof(v.get(key)) in [TYPE_INT,TYPE_FLOAT]: data[key] = maxi(0,int(v[key]))
 	if typeof(v.get("owned"))==TYPE_ARRAY:
@@ -27,11 +29,7 @@ func load_profile():
 				if typeof(x) in [TYPE_INT,TYPE_FLOAT]: data[key].append(int(x))
 
 func save():
-	var file = FileAccess.open(path+".tmp",FileAccess.WRITE)
-	if not file: return false
-	file.store_string(JSON.stringify(data,"  "))
-	file.close()
-	return DirAccess.rename_absolute(path+".tmp",path)==OK
+	return SAVE_STORE.write_json(path,data,SAVE_VERSION)
 
 func rank_name(): return RANKS[mini(6,int(data.xp/500))]
 func level_of(key): return int(data.upgrades.get(key,0))

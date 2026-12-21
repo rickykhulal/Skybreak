@@ -11,6 +11,8 @@ var combat=preload("res://core/combat.gd").new()
 var effects=preload("res://core/effects.gd").new()
 var mission=preload("res://core/mission.gd").new()
 var pilot=preload("res://core/profile.gd").new()
+const SAVE_STORE = preload("res://core/save_store.gd")
+const SETTINGS_VERSION = 2
 var sound=preload("res://core/sound.gd").new()
 var graphics=preload("res://core/graphics.gd").new()
 var hud=preload("res://ui/hud.gd").new()
@@ -89,45 +91,82 @@ func export_check():
 	# Also works in a release executable with no editor or source files nearby.
 	for i in 36: await get_tree().process_frame
 	if DisplayServer.get_name()!="headless":
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-menu.png")
+		panel.show_page("splash")
+		await capture_export_image("splash")
+		home()
+		await capture_export_image("menu")
+		panel.activate("campaign")
+		await capture_export_image("campaign")
+		panel.activate("brief/0")
+		await capture_export_image("briefing")
+		panel.show_page("loadout")
+		await capture_export_image("loadout")
+		panel.activate("hangar")
+		await capture_export_image("hangar", 12)
 		panel.show_page("settings")
-		panel.section=0
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-settings-graphics.png")
-		panel.section=1
-		panel.cursor=1
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-settings.png")
-		panel.show_page("bindings_system")
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-bindings.png")
+		for section in 4:
+			panel.section=section
+			panel.control_screens.rebuild()
+			var section_names=["graphics","controls","audio","accessibility"]
+			await capture_export_image("settings-"+section_names[section])
+		for binding_page in ["bindings_keyboard","bindings_gamepad","bindings_system"]:
+			panel.show_page(binding_page)
+			await capture_export_image(binding_page.replace("_","-"))
+		panel.show_page("help")
+		await capture_export_image("help")
+		panel.show_page("loading")
+		await capture_export_image("loading")
+		panel.show_page("credits")
+		await capture_export_image("credits")
 	panel.activate("campaign")
 	panel.activate("brief/0")
 	panel.activate("fly")
 	for i in 90: await get_tree().process_frame
 	if DisplayServer.get_name()!="headless":
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-flight.png")
+		settings.hud_mode=0
+		hud.queue_redraw()
+		await capture_export_image("flight-full")
+		settings.hud_mode=1
+		hud.queue_redraw()
+		await capture_export_image("flight-minimal")
+		settings.hud_mode=2
+		hud.queue_redraw()
+		await capture_export_image("flight-off")
+		settings.hud_mode=0
 		camera_mode=1
 		update_camera(0.0)
 		for i in 12: await get_tree().process_frame
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-cockpit.png")
+		await capture_export_image("cockpit")
 		camera_mode=0
 		update_camera(0.0)
-	pause_game()
-	resume_game()
+		pause_game()
+		await capture_export_image("pause")
+		resume_game()
+		finish(true,"Export verification")
+		await capture_export_image("debrief")
+		start(8)
+		for i in 36: await get_tree().process_frame
+		await capture_export_image("flight-school", 12)
+		start(0)
+		for i in 36: await get_tree().process_frame
 	if state=="playing" and mission.id==0 and elapsed>0.1 and flight.pos.is_finite():
 		print("Skybreak self-test PASS | ",elapsed," simulation seconds")
 	else:
-		push_error("Skybreak self-test failed")
+		push_error("Skybreak self-test failed | state=%s mission=%d elapsed=%.3f finite=%s"%[state,mission.id,elapsed,str(flight.pos.is_finite())])
 	shutdown()
 
+func capture_export_image(name: String, settle_frames: int = 3) -> void:
+	for i in settle_frames:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var image=get_viewport().get_texture().get_image()
+	var size=image.get_size()
+	image.save_png("user://export-"+name+"-"+str(size.x)+"x"+str(size.y)+".png")
+
 func load_settings():
-	if not FileAccess.file_exists("user://settings.json"): return
-	var disk=JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
-	if typeof(disk)!=TYPE_DICTIONARY: return
+	var result = SAVE_STORE.read_json("user://settings.json",SETTINGS_VERSION)
+	if not result.found: return
+	var disk=result.data
 	for key in settings:
 		var x=disk.get(key)
 		if typeof(settings[key])==TYPE_BOOL:
@@ -137,8 +176,8 @@ func load_settings():
 				var sub=x.get(subkey)
 				if typeof(sub)==typeof(settings[key][subkey]): settings[key][subkey]=sub
 		elif typeof(x) in [TYPE_INT,TYPE_FLOAT] and is_finite(x): settings[key]=x
-	for key in ["quality","weather","time","difficulty","upscaler","antialiasing"]:
-		settings[key]=clampi(int(settings[key]),0,{"quality":3,"weather":4,"time":4,"difficulty":2,"upscaler":2,"antialiasing":2}[key])
+	for key in ["quality","weather","time","difficulty","upscaler","antialiasing","hud_mode","colorblind"]:
+		settings[key]=clampi(int(settings[key]),0,{"quality":3,"weather":4,"time":4,"difficulty":2,"upscaler":2,"antialiasing":2,"hud_mode":2,"colorblind":3}[key])
 	settings.fps=clampi(settings.fps,30,240)
 	for field in panel.SLIDERS:
 		var limits=panel.SLIDERS[field]
@@ -149,11 +188,12 @@ func load_settings():
 	settings.response_curve=clampf(float(settings.response_curve),0.5,2.0)
 	settings.camera_fov=clampf(float(settings.camera_fov),55.0,78.0)
 	settings.shake_strength=clampf(float(settings.shake_strength),0.0,1.0)
+	settings.ui_scale=clampf(float(settings.ui_scale),0.8,1.3)
 
 func save_settings():
 	if testing: return
-	var file=FileAccess.open("user://settings.json",FileAccess.WRITE)
-	if file: file.store_string(JSON.stringify(settings,"  "))
+	if not SAVE_STORE.write_json("user://settings.json",settings,SETTINGS_VERSION):
+		push_warning("Could not save settings")
 
 func apply_sync_settings():
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings.get("vsync",true) else DisplayServer.VSYNC_DISABLED)

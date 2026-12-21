@@ -956,14 +956,101 @@ var settings
 var cfg
 var pad = -1
 var use_missile = false
+var bindings = {}
+
+const DEFAULT_BINDINGS = {
+	"keyboard_axes": {
+		"pitch": [KEY_W, KEY_S],
+		"roll": [KEY_A, KEY_D],
+		"yaw": [KEY_Q, KEY_E],
+		"throttle": [KEY_CTRL, KEY_SHIFT]
+	},
+	"keyboard_actions": {
+		"gun": KEY_SPACE, "missile": KEY_F, "lock": KEY_R, "flare": KEY_C,
+		"boost": KEY_B, "gear": KEY_G, "prev": KEY_BRACKETLEFT, "next": KEY_BRACKETRIGHT
+	},
+	"pad_axes": {
+		"pitch": [JOY_AXIS_LEFT_Y, -1.0],
+		"roll": [JOY_AXIS_LEFT_X, 1.0],
+		"yaw": [JOY_AXIS_RIGHT_X, 1.0],
+		"throttle": {"positive": JOY_AXIS_TRIGGER_RIGHT, "negative": JOY_AXIS_TRIGGER_LEFT}
+	},
+	"pad_actions": {
+		"gun": JOY_BUTTON_A, "missile": JOY_BUTTON_B, "lock": JOY_BUTTON_X, "flare": JOY_BUTTON_Y,
+		"boost": JOY_BUTTON_RIGHT_SHOULDER, "gear": JOY_BUTTON_LEFT_SHOULDER,
+		"prev": JOY_BUTTON_DPAD_LEFT, "next": JOY_BUTTON_DPAD_RIGHT
+	},
+	"system_keys": {
+		"pause": KEY_P, "camera": KEY_V, "map": KEY_M, "board": KEY_TAB,
+		"calibrate": KEY_J, "preview": KEY_I, "fullscreen": KEY_F11, "bomb": KEY_H, "help": KEY_F1
+	},
+	"system_pad": {
+		"pause": JOY_BUTTON_START, "camera": JOY_BUTTON_BACK,
+		"map": JOY_BUTTON_DPAD_UP, "board": JOY_BUTTON_DPAD_DOWN,
+		"calibrate": -1, "preview": -1, "fullscreen": -1, "bomb": -1, "help": -1
+	}
+}
 
 func setup(options, ports):
 	settings = options
 	cfg = ports
+	setup_bindings()
 	bound = peer.bind(int(ports.port),"127.0.0.1") == OK
 	video_bound = video.bind(int(ports.preview),"127.0.0.1",1048576) == OK
 	command.set_dest_address("127.0.0.1",int(ports.command))
 	if not bound: print("Controls port in use. Keyboard active.")
+
+func setup_bindings():
+	bindings = DEFAULT_BINDINGS.duplicate(true)
+	if typeof(settings.get("bindings")) == TYPE_DICTIONARY:
+		merge_bindings(settings.bindings)
+	# Older settings schemas do not include a bindings field, so read just this
+	# optional section until the next settings save upgrades the file.
+	var file = FileAccess.open("user://settings.json", FileAccess.READ)
+	if file:
+		var parsed = JSON.parse_string(file.get_as_text())
+		if typeof(parsed) == TYPE_DICTIONARY and typeof(parsed.get("bindings")) == TYPE_DICTIONARY:
+			merge_bindings(parsed.bindings)
+	settings["bindings"] = bindings
+
+func merge_bindings(source):
+	for group in DEFAULT_BINDINGS:
+		var entries = source.get(group, {})
+		if typeof(entries) != TYPE_DICTIONARY: continue
+		for action in DEFAULT_BINDINGS[group]:
+			if not entries.has(action): continue
+			var value = entries[action]
+			if group == "keyboard_axes":
+				if typeof(value) == TYPE_ARRAY and value.size() == 2:
+					var negative=integer_value(value[0],0,16777215)
+					var positive=integer_value(value[1],0,16777215)
+					if negative>=0 and positive>=0: bindings[group][action]=[negative,positive]
+			elif group == "keyboard_actions" or group == "pad_actions" or group == "system_keys":
+				var code=integer_value(value,0,16777215)
+				if code>=0: bindings[group][action]=code
+			elif group == "system_pad":
+				var button_id=integer_value(value,-1,64)
+				if button_id>=-1: bindings[group][action]=button_id
+			elif group == "pad_axes":
+				if typeof(value) == TYPE_ARRAY and value.size() == 2:
+					var axis=integer_value(value[0],0,JOY_AXIS_MAX-1)
+					var sign_value=finite_number(value[1])
+					if axis>=0 and sign_value!=null: bindings[group][action]=[axis,1.0 if sign_value>=0 else -1.0]
+				elif action == "throttle" and typeof(value) == TYPE_DICTIONARY:
+					var positive=integer_value(value.get("positive",JOY_AXIS_TRIGGER_RIGHT),0,JOY_AXIS_MAX-1)
+					var negative=integer_value(value.get("negative",JOY_AXIS_TRIGGER_LEFT),0,JOY_AXIS_MAX-1)
+					if positive>=0 and negative>=0: bindings[group][action]={"positive":positive,"negative":negative}
+
+func finite_number(value):
+	if typeof(value) not in [TYPE_INT,TYPE_FLOAT]: return null
+	var number=float(value)
+	return number if is_finite(number) else null
+
+func integer_value(value,minimum,maximum):
+	var number=finite_number(value)
+	if number==null or absf(number-roundf(number))>0.00001: return -2147483648
+	var result=int(roundf(number))
+	return result if result>=minimum and result<=maximum else -2147483648
 
 func calibrate():
 	command.put_packet("CALIBRATE".to_utf8_buffer())
@@ -1008,9 +1095,36 @@ func pump():
 func button(n):
 	return pad >= 0 and Input.is_joy_button_pressed(pad,n)
 
+func shape_axis(value):
+	var dead_zone = clampf(float(settings.get("dead_zone",0.16)),0.0,0.4)
+	var magnitude = maxf(0.0,absf(value)-dead_zone)/(1.0-dead_zone)
+	return signf(value)*pow(magnitude,clampf(float(settings.get("response_curve",1.0)),0.5,2.0))
+
 func stick(axis):
 	var x = Input.get_joy_axis(pad,axis) if pad >= 0 else 0.0
-	return signf(x)*maxf(0,absf(x)-0.16)/0.84
+	return shape_axis(x)
+
+func pad_axis_value(action):
+	var binding = bindings.pad_axes[action]
+	if typeof(binding) == TYPE_DICTIONARY:
+		return stick(int(binding.positive))-stick(int(binding.negative))
+	return stick(int(binding[0]))*float(binding[1])
+
+func matches_system_action(action, event):
+	if not DEFAULT_BINDINGS.system_keys.has(action): return false
+	if event is InputEventKey and event.pressed and not event.echo:
+		var code = int(event.physical_keycode if event.physical_keycode else event.keycode)
+		if code > 0 and code == int(bindings.system_keys.get(action,0)): return true
+	if event is InputEventJoypadButton and event.pressed:
+		var button_id = int(bindings.system_pad.get(action,-1))
+		return button_id >= 0 and event.button_index == button_id
+	return false
+
+func system_action_down(action):
+	if not DEFAULT_BINDINGS.system_keys.has(action): return false
+	var key = int(bindings.system_keys.get(action,0))
+	var button_id = int(bindings.system_pad.get(action,-1))
+	return (key > 0 and down(key)) or (button_id >= 0 and button(button_id))
 
 func down(k):
 	return Input.is_physical_key_pressed(k) or (k in [KEY_SHIFT,KEY_CTRL] and Input.is_key_pressed(k))
@@ -1022,21 +1136,23 @@ func poll():
 	var live = status == "tracking"
 	var c = {}
 	var manual = false
-	for row in [["pitch",KEY_S,KEY_W,stick(JOY_AXIS_LEFT_Y)],["roll",KEY_D,KEY_A,stick(JOY_AXIS_LEFT_X)],["yaw",KEY_E,KEY_Q,stick(JOY_AXIS_RIGHT_X)],["throttle",KEY_SHIFT,KEY_CTRL,stick(JOY_AXIS_TRIGGER_RIGHT)-stick(JOY_AXIS_TRIGGER_LEFT)]]:
-		var k = row[0]
-		var v = float(down(row[1]))-float(down(row[2]))
-		if v == 0: v = row[3]
+	for action in ["pitch","roll","yaw","throttle"]:
+		var keys = bindings.keyboard_axes[action]
+		var v = float(down(keys[1]))-float(down(keys[0]))
+		if v == 0: v = pad_axis_value(action)
 		if v != 0: manual = true
-		elif live: v = packet[k]*settings.get(k,1.0)
-		c[k] = clampf(v,-1,1)
+		elif live: v = packet[action]
+		if action == "pitch" and settings.get("pitch_invert",false): v = -v
+		c[action] = clampf(v*float(settings.get(action,1.0)),-1,1)
 	var actions = packet.actions if live else []
-	for row in [["gun",KEY_SPACE,JOY_BUTTON_A],["missile",KEY_F,JOY_BUTTON_B],["lock",KEY_R,JOY_BUTTON_X],["flare",KEY_C,JOY_BUTTON_Y],["boost",KEY_B,JOY_BUTTON_RIGHT_SHOULDER],["gear",KEY_G,JOY_BUTTON_LEFT_SHOULDER],["prev",KEY_BRACKETLEFT,JOY_BUTTON_DPAD_LEFT],["next",KEY_BRACKETRIGHT,JOY_BUTTON_DPAD_RIGHT]]:
-		var k = row[0]
-		var active = down(row[1]) or button(row[2]) or k in actions
+	for k in bindings.keyboard_actions:
+		var active = down(int(bindings.keyboard_actions[k])) or button(int(bindings.pad_actions[k])) or k in actions
 		c[k] = active and (k in ["gun","boost"] or not previous.get(k,false))
 		previous[k] = active
+	c.bomb = system_action_down("bomb")
 	if c.prev or c.next: use_missile = not use_missile
-	if use_missile and "gun" in actions and not down(KEY_SPACE):
+	var manual_gun=down(int(bindings.keyboard_actions["gun"])) or button(int(bindings.pad_actions["gun"]))
+	if use_missile and "gun" in actions and not manual_gun:
 		c.gun = false
 		c.missile = c.missile or not previous.get("pinched",false)
 	previous.pinched = "gun" in actions
@@ -1125,6 +1241,8 @@ uid://c3xtlfhf36ihf
   "world": {"day_seconds": 600},
   "defaults": {
     "quality": 2,
+    "upscaler": 2,
+    "antialiasing": 0,
     "time": 2,
     "weather": 0,
     "difficulty": 1,
@@ -1143,6 +1261,18 @@ uid://c3xtlfhf36ihf
     "roll": 1,
     "pitch": 1,
     "yaw": 1,
+    "mouse_aim": false,
+    "pitch_invert": false,
+    "dead_zone": 0.16,
+    "response_curve": 1.0,
+    "camera_fov": 63.0,
+    "ui_scale": 1.0,
+    "hud_mode": 0,
+    "subtitles": true,
+    "colorblind": 0,
+    "reduce_flashing": false,
+    "shake_strength": 0.8,
+    "vsync": true,
     "preview": true,
     "preview_x": 1310,
     "preview_y": 578,
@@ -1168,12 +1298,15 @@ var combat=preload("res://core/combat.gd").new()
 var effects=preload("res://core/effects.gd").new()
 var mission=preload("res://core/mission.gd").new()
 var pilot=preload("res://core/profile.gd").new()
+const SAVE_STORE = preload("res://core/save_store.gd")
+const SETTINGS_VERSION = 2
 var sound=preload("res://core/sound.gd").new()
 var graphics=preload("res://core/graphics.gd").new()
 var hud=preload("res://ui/hud.gd").new()
 var panel=preload("res://ui/panel.gd").new()
 var player
 var camera=Camera3D.new()
+var cockpit_view=preload("res://art/cockpit.gd").new()
 var state="menu"
 var elapsed=0.
 var camera_mode=0
@@ -1187,6 +1320,8 @@ var clock=0.
 var testing=false
 var cam_bank=0.
 var closing=false
+var camera_velocity=Vector3.ZERO
+var camera_spring_pos=Vector3.ZERO
 
 func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): shutdown()
@@ -1215,6 +1350,7 @@ func _ready():
 	flight.cfg=tuning.flight
 	flight.reset()
 	input.setup(settings,tuning.input)
+	apply_sync_settings()
 	add_child(world)
 	world.period=tuning.world.day_seconds
 	world.setup(settings)
@@ -1222,6 +1358,8 @@ func _ready():
 	camera.far=30000
 	add_child(camera)
 	camera.current=true
+	cockpit_view.visible=false
+	add_child(cockpit_view)
 	for node in [squad,effects,combat,sound]:
 		add_child(node)
 		node.setup(self)
@@ -1240,45 +1378,112 @@ func export_check():
 	# Also works in a release executable with no editor or source files nearby.
 	for i in 36: await get_tree().process_frame
 	if DisplayServer.get_name()!="headless":
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-menu.png")
+		panel.show_page("splash")
+		await capture_export_image("splash")
+		home()
+		await capture_export_image("menu")
+		panel.activate("campaign")
+		await capture_export_image("campaign")
+		panel.activate("brief/0")
+		await capture_export_image("briefing")
+		panel.show_page("loadout")
+		await capture_export_image("loadout")
+		panel.activate("hangar")
+		await capture_export_image("hangar", 12)
+		panel.show_page("settings")
+		for section in 4:
+			panel.section=section
+			panel.control_screens.rebuild()
+			var section_names=["graphics","controls","audio","accessibility"]
+			await capture_export_image("settings-"+section_names[section])
+		for binding_page in ["bindings_keyboard","bindings_gamepad","bindings_system"]:
+			panel.show_page(binding_page)
+			await capture_export_image(binding_page.replace("_","-"))
+		panel.show_page("help")
+		await capture_export_image("help")
+		panel.show_page("loading")
+		await capture_export_image("loading")
+		panel.show_page("credits")
+		await capture_export_image("credits")
 	panel.activate("campaign")
 	panel.activate("brief/0")
 	panel.activate("fly")
 	for i in 90: await get_tree().process_frame
 	if DisplayServer.get_name()!="headless":
-		await RenderingServer.frame_post_draw
-		get_viewport().get_texture().get_image().save_png("user://export-flight.png")
-	pause_game()
-	resume_game()
+		settings.hud_mode=0
+		hud.queue_redraw()
+		await capture_export_image("flight-full")
+		settings.hud_mode=1
+		hud.queue_redraw()
+		await capture_export_image("flight-minimal")
+		settings.hud_mode=2
+		hud.queue_redraw()
+		await capture_export_image("flight-off")
+		settings.hud_mode=0
+		camera_mode=1
+		update_camera(0.0)
+		for i in 12: await get_tree().process_frame
+		await capture_export_image("cockpit")
+		camera_mode=0
+		update_camera(0.0)
+		pause_game()
+		await capture_export_image("pause")
+		resume_game()
+		finish(true,"Export verification")
+		await capture_export_image("debrief")
+		start(8)
+		for i in 36: await get_tree().process_frame
+		await capture_export_image("flight-school", 12)
+		start(0)
+		for i in 36: await get_tree().process_frame
 	if state=="playing" and mission.id==0 and elapsed>0.1 and flight.pos.is_finite():
 		print("Skybreak self-test PASS | ",elapsed," simulation seconds")
 	else:
-		push_error("Skybreak self-test failed")
+		push_error("Skybreak self-test failed | state=%s mission=%d elapsed=%.3f finite=%s"%[state,mission.id,elapsed,str(flight.pos.is_finite())])
 	shutdown()
 
+func capture_export_image(name: String, settle_frames: int = 3) -> void:
+	for i in settle_frames:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var image=get_viewport().get_texture().get_image()
+	var size=image.get_size()
+	image.save_png("user://export-"+name+"-"+str(size.x)+"x"+str(size.y)+".png")
+
 func load_settings():
-	if not FileAccess.file_exists("user://settings.json"): return
-	var disk=JSON.parse_string(FileAccess.get_file_as_string("user://settings.json"))
-	if typeof(disk)!=TYPE_DICTIONARY: return
+	var result = SAVE_STORE.read_json("user://settings.json",SETTINGS_VERSION)
+	if not result.found: return
+	var disk=result.data
 	for key in settings:
 		var x=disk.get(key)
 		if typeof(settings[key])==TYPE_BOOL:
 			if typeof(x)==TYPE_BOOL: settings[key]=x
+		elif typeof(settings[key])==TYPE_DICTIONARY and typeof(x)==TYPE_DICTIONARY:
+			for subkey in settings[key]:
+				var sub=x.get(subkey)
+				if typeof(sub)==typeof(settings[key][subkey]): settings[key][subkey]=sub
 		elif typeof(x) in [TYPE_INT,TYPE_FLOAT] and is_finite(x): settings[key]=x
-	for key in ["quality","weather","time","difficulty"]:
-		settings[key]=clampi(int(settings[key]),0,{"quality":3,"weather":4,"time":4,"difficulty":2}[key])
+	for key in ["quality","weather","time","difficulty","upscaler","antialiasing","hud_mode","colorblind"]:
+		settings[key]=clampi(int(settings[key]),0,{"quality":3,"weather":4,"time":4,"difficulty":2,"upscaler":2,"antialiasing":2,"hud_mode":2,"colorblind":3}[key])
 	settings.fps=clampi(settings.fps,30,240)
 	for field in panel.SLIDERS:
 		var limits=panel.SLIDERS[field]
 		settings[field]=clampf(settings[field],limits[0],limits[1])
 	settings.preview_x=clampf(settings.preview_x,8,1370)
 	settings.preview_y=clampf(settings.preview_y,8,709)
+	settings.dead_zone=clampf(float(settings.dead_zone),0.0,0.4)
+	settings.response_curve=clampf(float(settings.response_curve),0.5,2.0)
+	settings.camera_fov=clampf(float(settings.camera_fov),55.0,78.0)
+	settings.shake_strength=clampf(float(settings.shake_strength),0.0,1.0)
+	settings.ui_scale=clampf(float(settings.ui_scale),0.8,1.3)
 
 func save_settings():
 	if testing: return
-	var file=FileAccess.open("user://settings.json",FileAccess.WRITE)
-	if file: file.store_string(JSON.stringify(settings,"  "))
+	if not SAVE_STORE.write_json("user://settings.json",settings,SETTINGS_VERSION):
+		push_warning("Could not save settings")
+
+func apply_sync_settings():
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings.get("vsync",true) else DisplayServer.VSYNC_DISABLED)
 
 func calibrate():
 	input.calibrate()
@@ -1313,6 +1518,7 @@ func start(id):
 	mission.begin(id)
 	if slice==2: squad.spawn("Wasp",0,flight.pos+Vector3.FORWARD*730).role="drone"
 	player.transform=Transform3D(flight.basis,flight.pos)
+	player.reset_physics_interpolation()
 	hud.reset()
 	panel.show_page("")
 	update_camera(0.)
@@ -1339,6 +1545,7 @@ func home():
 	effects.reset()
 	flight.reset()
 	fit_player()
+	player.reset_physics_interpolation()
 	world.set_slice(false)
 	camera_mode=0
 	hud.reset()
@@ -1359,38 +1566,63 @@ func resume_game():
 		panel.show_page("")
 
 func _input(event):
+	# Binding capture gets first refusal so a key being assigned cannot also
+	# pause the flight or trigger another global shortcut.
+	if panel.binding_target:
+		panel.handle(event)
+		return
+	if input.matches_system_action("fullscreen",event):
+		var full=DisplayServer.window_get_mode()==DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		return
+	if input.matches_system_action("help",event):
+		if state=="playing": pause_game()
+		panel.toggle_help()
+		return
+	if input.matches_system_action("calibrate",event):
+		calibrate()
+		return
+	if input.matches_system_action("preview",event):
+		settings.preview=not settings.preview
+		save_settings()
+		return
+	if input.matches_system_action("pause",event):
+		if state=="pause": resume_game()
+		elif state=="playing": pause_game()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode==KEY_F11:
-			var full=DisplayServer.window_get_mode()==DisplayServer.WINDOW_MODE_FULLSCREEN
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		if event.keycode==KEY_F4 and hud.tuning_debug:
+			hud.tuning_debug=false
+			hud.queue_redraw()
 			return
-		if event.keycode==KEY_F1:
-			if state=="playing": pause_game()
-			panel.toggle_help()
+		if event.keycode==KEY_F3 and OS.is_debug_build(): hud.debug=not hud.debug
+		if event.keycode==KEY_F4 and OS.is_debug_build():
+			hud.tuning_debug=not hud.tuning_debug
+			hud.queue_redraw()
 			return
-		if event.keycode==KEY_F3: hud.debug=not hud.debug
-		if event.keycode==KEY_P:
-			if state=="pause": resume_game()
-			else: pause_game()
+		if OS.is_debug_build() and hud.tuning_debug and event.keycode in [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]:
+			if event.keycode==KEY_UP: hud.tuning_cursor=posmod(hud.tuning_cursor-1,5)
+			elif event.keycode==KEY_DOWN: hud.tuning_cursor=posmod(hud.tuning_cursor+1,5)
+			else: hud.adjust_tuning(1 if event.keycode==KEY_RIGHT else -1)
+			hud.queue_redraw()
 			return
 	if state!="playing":
 		panel.handle(event)
 		return
-	if event is InputEventJoypadButton and event.pressed:
-		if event.button_index==JOY_BUTTON_START: pause_game()
-		if event.button_index==JOY_BUTTON_BACK: camera_mode=(camera_mode+1)%4
-	if event is InputEventKey and event.pressed and not event.echo:
-		match event.keycode:
-			KEY_ESCAPE:
-				if hud.map_open or hud.board_open: hud.reset()
-				else: pause_game()
-			KEY_M: hud.map_open=not hud.map_open; hud.board_open=false
-			KEY_TAB: hud.board_open=not hud.board_open; hud.map_open=false
-			KEY_V:
-				camera_mode=(camera_mode+1)%4
-				notify(["Chase","Cockpit","Cinematic","Free orbit   /   Right drag + wheel"][camera_mode])
-			KEY_J: calibrate()
-			KEY_I: settings.preview=not settings.preview; save_settings()
+	if input.matches_system_action("camera",event):
+		camera_mode=(camera_mode+1)%4
+		notify(["Chase","Cockpit","Cinematic","Free orbit   /   Right drag + wheel"][camera_mode])
+		return
+	if input.matches_system_action("map",event):
+		hud.map_open=not hud.map_open; hud.board_open=false
+		return
+	if input.matches_system_action("board",event):
+		hud.board_open=not hud.board_open; hud.map_open=false
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		if hud.map_open or hud.board_open: hud.reset()
+		else: pause_game()
+		return
 	if hud.handle(event): return
 	if camera_mode==3:
 		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
@@ -1409,11 +1641,12 @@ func _physics_process(dt):
 		if death<=0: finish(false,"Aircraft lost on impact" if flight.crashed else "Airframe integrity lost")
 		return
 	elapsed+=dt
+	if settings.get("mouse_aim",false) and input.status!="tracking": apply_mouse_aim()
 	flight.step(dt,controls,world.height_at(flight.pos.x,flight.pos.z))
 	player.transform=Transform3D(flight.basis,flight.pos)
 	fleet.animate(player,dt,controls,flight.gear_pos,flight.throttle)
 	squad.tick(dt)
-	if mission.id==1 and Input.is_physical_key_pressed(KEY_H): combat.drop()
+	if mission.id==1 and controls.get("bomb",false): combat.drop()
 	combat.tick(dt)
 	effects.tick(dt)
 	if flight.hp<=0 or flight.crashed:
@@ -1424,6 +1657,7 @@ func _physics_process(dt):
 	mission.tick(dt)
 
 func update_camera(dt):
+	cockpit_view.visible=state=="playing" and death<=0.0 and camera_mode==1
 	if state=="menu":
 		# Place the featured airframe against the sunset and keep the left third clear.
 		var a=clock*.23
@@ -1431,6 +1665,8 @@ func update_camera(dt):
 		var view=Vector3(.12,-.165,-1).normalized()
 		camera.fov=39
 		camera.position=center-view*23.0
+		camera_spring_pos=camera.position
+		camera_velocity=Vector3.ZERO
 		camera.look_at(center,Vector3.UP)
 		var p=center+camera.basis.x*5.46+Vector3.UP*(.26*sin(a)-.2)
 		player.transform=Transform3D(Basis(Vector3.UP,2.17+.068*sin(a))*Basis(Vector3.RIGHT,-.082)*Basis(Vector3.BACK,.37+.046*cos(a)),p)
@@ -1446,22 +1682,54 @@ func update_camera(dt):
 	player.visible=camera_mode!=1
 	match camera_mode:
 		0:
-			camera.fov=63.+(6. if f.boost else 0.)
-			camera.position=t+b.z*23.5+up*6.8
-			camera.look_at(t-b.z*120.-up*1.9,up)
+			var desired=t+b.z*23.5+up*6.8
+			var look_at=t-b.z*120.-up*1.9+b.x*clampf(f.roll*20.0,-20.0,20.0)
+			if dt<=0.0:
+				camera_spring_pos=desired
+				camera_velocity=Vector3.ZERO
+			else:
+				var omega=5.5
+				var offset=camera_spring_pos-desired
+				var spring=camera_velocity+omega*offset
+				var decay=exp(-omega*dt)
+				camera_spring_pos=desired+(offset+spring*dt)*decay
+				camera_velocity=(camera_velocity-omega*spring*dt)*decay
+			camera.position=camera_spring_pos
+			camera.look_at(look_at,up)
+			camera.fov=clampf(float(settings.camera_fov)+clampf((f.speed-190.0)*0.035,0.0,9.0)+(5.0 if f.boost else 0.0),50.0,100.0)
 		1:
-			camera.fov=78.
+			camera_velocity=Vector3.ZERO
+			camera.fov=clampf(float(settings.camera_fov)+15.0,60.0,105.0)
 			camera.transform=Transform3D(b,t+b*player.get_meta("cockpit",Vector3.ZERO))
 		2:
-			camera.fov=46.
+			camera_velocity=Vector3.ZERO
+			camera.fov=clampf(float(settings.camera_fov)-17.0,40.0,80.0)
 			camera.position=t+Vector3(sin(elapsed*.31)*30.,9.,cos(elapsed*.31)*30.)
 			camera.look_at(t-b.z*1.3,Vector3.UP)
 		3:
-			camera.fov=57.
+			camera_velocity=Vector3.ZERO
+			camera.fov=clampf(float(settings.camera_fov)-6.0,45.0,90.0)
 			camera.position=t+Vector3.BACK.rotated(Vector3.RIGHT,-orbit.y).rotated(Vector3.UP,orbit.x)*orbit.z
 			camera.look_at(t,Vector3.UP)
-	camera.position.y=maxf(camera.position.y,world.height_at(camera.position.x,camera.position.z)+1.5)
-	if settings.shake: camera.position+=b*Vector3(sin(clock*109),cos(clock*87),0)*(.16*combat.shake+float(f.boost)*.039)
+	if camera_mode!=0: camera_spring_pos=camera.position
+	camera_spring_pos.y=maxf(camera_spring_pos.y,world.height_at(camera_spring_pos.x,camera_spring_pos.z)+1.5)
+	var shake=1.0 if settings.shake else 0.0
+	shake*=float(settings.get("shake_strength",0.8))
+	camera.position=camera_spring_pos+b*Vector3(sin(clock*109),cos(clock*87),0)*shake*(.16*combat.shake+float(f.boost)*.039)
+	if cockpit_view.visible:
+		cockpit_view.global_transform=camera.global_transform
+		cockpit_view.update_instruments(f.speed,f.pos.y,f.heading,f.throttle)
+
+func apply_mouse_aim():
+	if state!="playing": return
+	var size=get_viewport().get_visible_rect().size
+	if size.x<1.0 or size.y<1.0: return
+	var offset=(get_viewport().get_mouse_position()-size*.5)/(size*.5)
+	var target_roll=clampf(offset.x*float(settings.roll),-1.0,1.0)
+	var pitch_direction=-1.0 if settings.get("pitch_invert",false) else 1.0
+	var target_pitch=clampf(-offset.y*float(settings.pitch)*pitch_direction,-1.0,1.0)
+	if absf(controls.get("roll",0.0))<0.001: controls.roll=target_roll
+	if absf(controls.get("pitch",0.0))<0.001: controls.pitch=target_pitch
 
 func _process(dt):
 	clock+=dt
@@ -1512,8 +1780,8 @@ window/size/viewport_height=900
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
-window/stretch/aspect="keep"
-window/vsync/vsync_mode=0
+window/stretch/aspect="expand"
+window/vsync/vsync_mode=1
 
 [debug]
 file_logging/enable_file_logging=true
@@ -1522,6 +1790,7 @@ file_logging/max_log_files=4
 
 [physics]
 common/physics_ticks_per_second=60
+common/physics_interpolation=true
 
 [rendering]
 renderer/rendering_method="forward_plus"
@@ -1622,12 +1891,18 @@ func step(dt,c,ground):
 	var rate_limit = (limit-1.0)*grav/maxf(30,speed)
 	var rate = minf(cfg.pitch_rate*authority,rate_limit)
 	roll = wrapf(roll+rates.y*cfg.roll_rate*authority*dt,-PI,PI)
-	if absf(a.y)<0.025 and level<2: roll = lerp_angle(roll,0,dt*[1.6,0.58,0][level])
+	# Keep the bank while pitching through a turn. Arcade recenters after the
+	# player releases both axes. Normal only recenters a shallow bank, which
+	# leaves larger banks stable when the player releases the controls.
+	if absf(a.y)<0.025 and absf(a.x)<0.025 and level<2:
+		var bank_angle = absf(wrapf(roll,-PI,PI))
+		if level == 0 or bank_angle < deg_to_rad(25.0):
+			roll = lerp_angle(roll,0,dt*[1.6,0.58][level])
 	var bank = sin(roll)
 	var turn = bank*grav*[5.8,4.4,2.7][level]/maxf(65,speed)
 	heading = wrapf(heading+(turn+rates.z*minf(cfg.yaw_rate*authority,rate_limit)+rates.x*bank*rate)*dt,-PI,PI)
 	pitch += rates.x*cos(roll)*rate*dt
-	if level == 0 and absf(a.x)<0.02: pitch = lerpf(pitch,0,dt*0.5)
+	if level<2 and absf(a.x)<0.02: pitch = lerpf(pitch,0,dt*[0.5,0.22][level])
 	if pos.y > cfg.ceiling: pitch = move_toward(pitch,-0.12,dt*0.38)
 	pitch = clampf(pitch,-1.39,1.39)
 	aoa = pitch-path_pitch
@@ -1677,43 +1952,149 @@ uid://cequqy51j0oqi
 ````gdscript
 extends SceneTree
 
+var checks = 0
 var failures = 0
 func check(test,label):
+	checks += 1
 	if not test:
 		failures += 1
 		printerr("FAIL ",label)
 
-func _initialize():
+func make_flight(level):
 	var f = preload("res://core/flight.gd").new()
 	f.cfg = JSON.parse_string(FileAccess.get_file_as_string("res://data/tuning.json")).flight
+	f.level = level
+	f.reset()
+	return f
+
+func bank_for(f,dt,frames):
+	for i in range(frames): f.step(dt,{"roll":1.0},0)
+
+func _initialize():
 	var dt = 1.0/60.0
 	for level in range(3):
-		f.level = level
-		f.reset()
+		var f = make_flight(level)
 		for i in range(600): f.step(dt,{},0)
-		check(absf(f.pos.y-420)<0.1 and f.pos.z<0,"trim")
+		check(absf(f.pos.y-420)<0.1 and f.pos.z<0,"trim level="+str(level))
 		for i in range(60): f.step(dt,{"roll":0.3,"pitch":1,"yaw":0.6},0)
-		check(f.pos.y>420 and f.roll>0 and f.heading>0 and f.vel.x>0,"direction")
-		check(f.g<=f.cfg.g_limits[level],"g clamp")
+		check(f.pos.y>420 and f.roll>0 and f.heading>0 and f.vel.x>0,"direction level="+str(level))
+		check(f.g<=f.cfg.g_limits[level],"g clamp level="+str(level))
 		for i in range(600): f.step(dt,{"assist":true},0)
-		check(absf(f.roll)<0.03 and absf(f.pitch)<0.1,"assist")
+		check(absf(f.roll)<0.03 and absf(f.pitch)<0.1,"assist level="+str(level))
 		f.reset()
 		f.speed = 50
 		for i in range(12): f.step(dt,{},0)
-		check(f.stall and f.vel.y<0,"stall")
+		check(f.stall and f.vel.y<0,"stall entry level="+str(level))
 		for i in range(180): f.step(dt,{"throttle":1},0)
-		check(not f.stall,"recover")
+		check(not f.stall and f.speed>f.cfg.stall_speed and f.speed<415,"stall recovery speed="+str(snappedf(f.speed,0.1))+" level="+str(level))
 		f.reset()
 		f.pos = Vector3(0,19.7,0)
 		f.speed = 90
 		f.gear = true
 		f.gear_pos = 1
 		f.step(dt,{},18)
-		check(f.grounded and not f.crashed,"landing")
+		check(f.grounded and not f.crashed and absf(f.pos.y-19.7)<0.01,"safe landing level="+str(level))
 		f.reset()
 		f.step(dt,{},421)
-		check(f.crashed,"terrain collision")
-	print("Flight checks complete, failures = ",failures)
+		check(f.crashed,"terrain collision level="+str(level))
+
+	# Pulling through a bank must not invoke roll auto-leveling.
+	for level in [0,1]:
+		var f = make_flight(level)
+		bank_for(f,dt,25)
+		# Let the filtered roll command settle while pitch remains engaged so
+		# this assertion isolates auto-leveling from ordinary input momentum.
+		for i in range(60): f.step(dt,{"pitch":0.1},0)
+		var bank_before_pull = f.roll
+		check(bank_before_pull>0.50 and bank_before_pull<0.90,"entry bank radians="+str(snappedf(bank_before_pull,0.01))+" level="+str(level))
+		for i in range(60): f.step(dt,{"pitch":0.8},0)
+		check(absf(f.roll-bank_before_pull)<0.06 and f.pitch>0.12,"bank preserved while pulling level="+str(level))
+
+	# Normal holds a large bank after release, while a small bank eases to level.
+	var normal = make_flight(1)
+	bank_for(normal,dt,25)
+	for i in range(60): normal.step(dt,{"pitch":0.1},0)
+	var large_bank = normal.roll
+	for i in range(120): normal.step(dt,{},0)
+	check(absf(normal.roll)>deg_to_rad(25.0) and absf(normal.roll-large_bank)<0.10,"large Normal bank held radians="+str(snappedf(normal.roll,0.01)))
+	var small = make_flight(1)
+	bank_for(small,dt,12)
+	var small_bank = absf(small.roll)
+	for i in range(120): small.step(dt,{},0)
+	check(small_bank>deg_to_rad(5.0) and small_bank<deg_to_rad(25.0),"small Normal bank starts in shallow range radians="+str(snappedf(small_bank,0.01)))
+	check(absf(small.roll)<small_bank*0.65 and absf(small.roll)>deg_to_rad(1.0),"small Normal bank eases gradually start="+str(snappedf(small_bank,0.01))+" end="+str(snappedf(absf(small.roll),0.01)))
+
+	# A steady Normal bank produces a stable quarter-turn in the measured window.
+	var turn = make_flight(1)
+	bank_for(turn,dt,25)
+	for i in range(60): turn.step(dt,{"pitch":0.1},0)
+	for i in range(480): turn.step(dt,{},0)
+	var quarter_turn = absf(rad_to_deg(wrapf(turn.heading,-PI,PI)))
+	check(quarter_turn>=80.0 and quarter_turn<=100.0,"90-degree turn measured="+str(snappedf(quarter_turn,0.1))+" degrees in 8.0 s")
+
+	# Both assisted difficulties gently return pitch toward neutral after release.
+	for level in [0,1]:
+		var centered = make_flight(level)
+		centered.pitch = 0.30
+		var pitch_start = absf(centered.pitch)
+		for i in range(120): centered.step(dt,{},0)
+		check(absf(centered.pitch)<pitch_start*0.75,"pitch centering start="+str(snappedf(pitch_start,0.01))+" end="+str(snappedf(absf(centered.pitch),0.01))+" level="+str(level))
+
+	# A deterministic 45-degree bank stays within five degrees while pulling for two seconds.
+	var pull_bank = make_flight(1)
+	pull_bank.roll = deg_to_rad(45.0)
+	for i in range(120): pull_bank.step(dt,{"pitch":0.8},0)
+	var pull_bank_error = absf(rad_to_deg(wrapf(pull_bank.roll-deg_to_rad(45.0),-PI,PI)))
+	check(pull_bank_error<=5.0,"45-degree bank while pulling 2 seconds, drift="+str(snappedf(pull_bank_error,0.01))+" degrees")
+
+	# On Normal, a released 45-degree bank holds within five degrees for three seconds.
+	var held_bank = make_flight(1)
+	held_bank.roll = deg_to_rad(45.0)
+	for i in range(180): held_bank.step(dt,{},0)
+	var held_bank_error = absf(rad_to_deg(wrapf(held_bank.roll-deg_to_rad(45.0),-PI,PI)))
+	check(held_bank_error<=5.0,"Normal 45-degree released bank 3 seconds, drift="+str(snappedf(held_bank_error,0.01))+" degrees")
+
+	# A released shallow 10-degree bank settles to within three degrees in five seconds.
+	var settle_bank = make_flight(1)
+	settle_bank.roll = deg_to_rad(10.0)
+	for i in 300: settle_bank.step(dt,{},0)
+	var settle_error = absf(rad_to_deg(settle_bank.roll))
+	check(settle_error<=3.0,"Normal 10-degree released bank after 5 seconds="+str(snappedf(settle_error,0.01))+" degrees")
+
+	# Pin the measured speed and bank to isolate each difficulty's turn response.
+	var turn_ranges = [[6.0,10.0],[8.0,13.0],[13.0,20.0]]
+	for level in 3:
+		var measured_turn = make_flight(level)
+		measured_turn.speed = 190.0
+		measured_turn.roll = deg_to_rad(45.0)
+		var turn_seconds = 0.0
+		while absf(measured_turn.heading)<PI*0.5 and turn_seconds<21.0:
+			measured_turn.step(dt,{"pitch":0.03} if level==0 else {},0)
+			turn_seconds += dt
+			measured_turn.speed = 190.0
+			measured_turn.roll = deg_to_rad(45.0)
+			measured_turn.pitch = 0.0
+			measured_turn.path_pitch = 0.0
+		var accepted = turn_seconds>=turn_ranges[level][0] and turn_seconds<=turn_ranges[level][1]
+		check(accepted,"45-degree bank 90-degree turn difficulty="+str(level)+" measured="+str(snappedf(turn_seconds,0.01))+" seconds range="+str(turn_ranges[level]))
+
+	# A deliberate pull-up raises pitch and flight path before stall recovery.
+	var pullup = make_flight(1)
+	for i in range(90): pullup.step(dt,{"pitch":1.0},0)
+	check(pullup.pitch>0.20 and pullup.path_pitch>0.05 and pullup.pos.y>420.0 and pullup.pitch<0.65,"90-frame pull-up pitch="+str(snappedf(pullup.pitch,0.01))+" rad, path="+str(snappedf(pullup.path_pitch,0.01))+" rad, height="+str(snappedf(pullup.pos.y,0.1))+" m")
+
+	# Begin on the runway, accelerate, rotate, and verify a clean liftoff.
+	var takeoff = make_flight(1)
+	takeoff.pos = Vector3(0,19.7,0)
+	takeoff.speed = 70.0
+	takeoff.throttle = 1.0
+	takeoff.gear = true
+	takeoff.gear_pos = 1.0
+	takeoff.grounded = true
+	for i in range(60): takeoff.step(dt,{"pitch":1.0,"throttle":1.0},18.0)
+	check(not takeoff.crashed and not takeoff.grounded and takeoff.speed>78.0 and takeoff.pos.y>21.0,"60-frame takeoff speed="+str(snappedf(takeoff.speed,0.1))+" m/s, height="+str(snappedf(takeoff.pos.y,0.1))+" m")
+
+	print("Flight checks complete, checks = ",checks,", failures = ",failures)
 	quit(failures)
 ````
 
@@ -1724,6 +2105,189 @@ uid://cdxll4b34mq6e
 ````
 
 ## WP4 • Aircraft
+
+### Skybreak/game/art/cockpit.gd
+
+````gdscript
+extends Node3D
+## Static single-seat interior. Its local origin is the pilot eye point, facing -Z.
+## Attach this node independently of the external aircraft mesh and place its
+## transform at player.position + player.basis * player.get_meta("cockpit").
+## All coordinates below are metres relative to that eye point.
+
+@export var eye_origin := Vector3.ZERO
+
+var speed_needle: MeshInstance3D
+var altitude_needle: MeshInstance3D
+var heading_needle: MeshInstance3D
+var power_bar: MeshInstance3D
+var instruments: Node3D
+
+var hull_material: StandardMaterial3D
+var trim_material: StandardMaterial3D
+var cyan_material: StandardMaterial3D
+var gold_material: StandardMaterial3D
+var screen_material: StandardMaterial3D
+var glass_material: StandardMaterial3D
+
+func _ready() -> void:
+	_build_materials()
+	_build_canopy_frame()
+	_build_dashboard()
+	_build_controls()
+	_build_hud_glass()
+
+func camera_origin() -> Vector3:
+	return eye_origin
+
+func update_instruments(speed_mps: float, altitude_m: float, heading_rad: float, power: float) -> void:
+	if not is_instance_valid(speed_needle):
+		return
+	var speed_ratio := clampf(speed_mps / 500.0, 0.0, 1.0)
+	var altitude_ratio := clampf(altitude_m / 10000.0, 0.0, 1.0)
+	speed_needle.rotation.y = deg_to_rad(-135.0 + speed_ratio * 270.0)
+	altitude_needle.rotation.y = deg_to_rad(-135.0 + altitude_ratio * 270.0)
+	heading_needle.rotation.y = -wrapf(heading_rad, -PI, PI)
+	var power_ratio := clampf(power, 0.0, 1.0)
+	power_bar.scale.x = power_ratio
+	power_bar.position.x = -0.245 + 0.125 * power_ratio
+
+func _build_materials() -> void:
+	hull_material = _material(Color("0b1825"), 0.65, 0.48)
+	trim_material = _material(Color("26394b"), 0.72, 0.38)
+	cyan_material = _material(Color("79eede"), 0.24, 0.3, Color("79eede"), 0.18)
+	gold_material = _material(Color("ffb338"), 0.24, 0.38, Color("ffb338"), 0.11)
+	screen_material = _material(Color("102b39"), 0.3, 0.28, Color("2b8e84"), 0.22)
+	glass_material = _material(Color(0.13, 0.63, 0.67, 0.2), 0.0, 0.12, Color(0.13, 0.5, 0.54), 0.05)
+	glass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	glass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+func _material(color: Color, metallic: float, roughness: float, emission := Color.BLACK, energy := 0.0) -> StandardMaterial3D:
+	var result := StandardMaterial3D.new()
+	result.albedo_color = color
+	result.metallic = metallic
+	result.roughness = roughness
+	if energy > 0.0:
+		result.emission_enabled = true
+		result.emission = emission
+		result.emission_energy_multiplier = energy
+	return result
+
+func _box(parent: Node3D, label: String, size: Vector3, at: Vector3, material: Material, euler := Vector3.ZERO) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.name = label
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.position = at
+	instance.rotation = euler
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(instance)
+	return instance
+
+func _beam(parent: Node3D, label: String, start: Vector3, finish: Vector3, width: float, depth: float, material: Material) -> void:
+	var direction := finish - start
+	if direction.length_squared() < 0.0001:
+		return
+	var angle := atan2(direction.z, direction.y)
+	_box(parent, label, Vector3(width, direction.length(), depth), (start + finish) * 0.5, material, Vector3(angle, 0.0, 0.0))
+
+func _build_canopy_frame() -> void:
+	var frame := Node3D.new()
+	frame.name = "CanopyFrame"
+	add_child(frame)
+	for side in [-1.0, 1.0]:
+		var lower := Vector3(side * 0.68, -0.50, -0.16)
+		var upper := Vector3(side * 0.51, 0.31, -1.56)
+		_beam(frame, "CanopySide", lower, upper, 0.060, 0.060, hull_material)
+		_beam(frame, "CanopyInnerTrim", lower + Vector3(-side * 0.034, 0.0, 0.0), upper + Vector3(-side * 0.026, 0.0, 0.0), 0.018, 0.024, gold_material)
+		_box(frame, "SideSill", Vector3(0.17, 0.105, 0.82), Vector3(side * 0.62, -0.51, -0.27), trim_material, Vector3(0.12, 0.0, side * -0.08))
+		_box(frame, "CanopyLatch", Vector3(0.055, 0.08, 0.06), Vector3(side * 0.59, -0.40, -0.33), gold_material)
+	_box(frame, "UpperBrow", Vector3(1.10, 0.058, 0.074), Vector3(0.0, 0.34, -1.58), hull_material)
+	_box(frame, "BrowHighlight", Vector3(0.86, 0.014, 0.018), Vector3(0.0, 0.306, -1.535), trim_material)
+	_box(frame, "LowerCrossmember", Vector3(1.22, 0.105, 0.12), Vector3(0.0, -0.91, -0.18), hull_material)
+
+func _build_dashboard() -> void:
+	instruments = Node3D.new()
+	instruments.name = "FlightInstruments"
+	instruments.position = Vector3(0.0, -0.42, -1.02)
+	instruments.rotation.x = 0.34
+	add_child(instruments)
+	_box(instruments, "InstrumentPanel", Vector3(1.46, 0.18, 0.62), Vector3.ZERO, hull_material)
+	_box(instruments, "PanelFrontLip", Vector3(1.35, 0.035, 0.06), Vector3(0.0, 0.095, -0.28), trim_material)
+	_box(instruments, "PanelGoldEdge", Vector3(1.16, 0.013, 0.014), Vector3(0.0, 0.108, -0.245), gold_material)
+
+	# Two physical dials provide moving speed and altitude needles.
+	var dial_x := [-0.49, 0.49]
+	for index in 2:
+		var center_x: float = dial_x[index]
+		var face := MeshInstance3D.new()
+		face.name = "SpeedDial" if index == 0 else "AltitudeDial"
+		var cylinder := CylinderMesh.new()
+		cylinder.top_radius = 0.091
+		cylinder.bottom_radius = 0.091
+		cylinder.height = 0.018
+		cylinder.radial_segments = 20
+		face.mesh = cylinder
+		face.material_override = trim_material
+		face.position = Vector3(center_x, 0.107, 0.105)
+		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		instruments.add_child(face)
+		for tick in 9:
+			var angle := lerpf(-2.35, 2.35, float(tick) / 8.0)
+			var marker := Vector3(sin(angle) * 0.073, 0.124, 0.105 + cos(angle) * 0.073)
+			_box(instruments, "DialTick", Vector3(0.012, 0.009, 0.024), Vector3(center_x + marker.x, marker.y, marker.z), cyan_material if tick % 2 == 0 else gold_material, Vector3(0.0, angle, 0.0))
+		var needle := _box(instruments, "SpeedNeedle" if index == 0 else "AltitudeNeedle", Vector3(0.012, 0.012, 0.126), Vector3(center_x, 0.139, 0.105), gold_material if index == 0 else cyan_material)
+		if index == 0:
+			speed_needle = needle
+		else:
+			altitude_needle = needle
+
+	# Heading and power readouts use compact illuminated plates below the dials.
+	_box(instruments, "HeadingPlate", Vector3(0.37, 0.022, 0.105), Vector3(0.0, 0.112, -0.142), screen_material)
+	var heading_mark := _box(instruments, "HeadingMarker", Vector3(0.018, 0.012, 0.065), Vector3(0.0, 0.132, -0.142), cyan_material)
+	heading_needle = heading_mark
+	_box(instruments, "PowerPlate", Vector3(0.29, 0.022, 0.065), Vector3(0.0, 0.112, 0.235), trim_material)
+	power_bar = _box(instruments, "PowerBar", Vector3(0.25, 0.012, 0.025), Vector3(-0.12, 0.132, 0.235), gold_material)
+
+	for side in [-1.0, 1.0]:
+		var console := _box(instruments, "SideConsole", Vector3(0.19, 0.065, 0.29), Vector3(side * 0.68, 0.075, 0.02), trim_material)
+		console.rotation.z = side * -0.13
+		for key in 3:
+			_box(instruments, "ConsoleSwitch", Vector3(0.025, 0.026, 0.045), Vector3(side * (0.62 + 0.055 * key), 0.123, 0.02), gold_material if key == 0 else cyan_material)
+
+func _build_controls() -> void:
+	var controls := Node3D.new()
+	controls.name = "PilotControls"
+	add_child(controls)
+	# Short centre stick and side throttle stay below the forward sightline.
+	_box(controls, "StickBoot", Vector3(0.16, 0.045, 0.18), Vector3(0.29, -1.07, 0.13), trim_material)
+	_box(controls, "ControlStick", Vector3(0.038, 0.28, 0.040), Vector3(0.29, -0.90, 0.13), hull_material, Vector3(0.12, 0.0, -0.08))
+	_box(controls, "StickGrip", Vector3(0.105, 0.068, 0.078), Vector3(0.28, -0.75, 0.11), trim_material)
+	_box(controls, "StickButton", Vector3(0.028, 0.02, 0.025), Vector3(0.28, -0.712, 0.092), gold_material)
+	_box(controls, "ThrottleBase", Vector3(0.12, 0.08, 0.30), Vector3(-0.56, -0.91, 0.08), hull_material)
+	_box(controls, "ThrottleLever", Vector3(0.065, 0.22, 0.075), Vector3(-0.56, -0.77, 0.08), trim_material, Vector3(-0.16, 0.0, 0.0))
+	_box(controls, "ThrottleGrip", Vector3(0.14, 0.072, 0.09), Vector3(-0.56, -0.65, 0.07), gold_material)
+	for side in [-1.0, 1.0]:
+		_box(controls, "Footwell", Vector3(0.31, 0.11, 0.30), Vector3(side * 0.43, -1.21, -0.12), hull_material)
+		_box(controls, "RudderPedal", Vector3(0.22, 0.055, 0.08), Vector3(side * 0.43, -1.25, -0.22), trim_material)
+
+func _build_hud_glass() -> void:
+	# The combiner is small and low in the view so it never masks the horizon.
+	_box(self, "HudCombiner", Vector3(0.37, 0.32, 0.012), Vector3(0.0, -0.24, -1.15), glass_material, Vector3(0.18, 0.0, 0.0))
+	_box(self, "HudHorizon", Vector3(0.24, 0.009, 0.008), Vector3(0.0, -0.24, -1.158), cyan_material, Vector3(0.18, 0.0, 0.0))
+	_box(self, "HudCenterMark", Vector3(0.025, 0.009, 0.008), Vector3(0.0, -0.28, -1.158), gold_material, Vector3(0.18, 0.0, 0.0))
+	for side in [-1.0, 1.0]:
+		_box(self, "HudWingMark", Vector3(0.055, 0.009, 0.008), Vector3(side * 0.13, -0.22, -1.158), cyan_material, Vector3(0.18, 0.0, 0.0))
+````
+
+### Skybreak/game/art/cockpit.gd.uid
+
+````text
+uid://4h3fjsr6jee4
+````
 
 ### Skybreak/game/art/fleet.gd
 
@@ -2030,6 +2594,23 @@ func _wing(s,root,span,leading,tip,edge,back,level,thick,dihedral,colors=true):
 			var l = av.lerp(bv,seg)
 			var r = dv.lerp(cv,seg)
 			_stripe(l.lerp(r,0.1),l.lerp(r,0.78),l.lerp(r,0.78)+X*0.014,l.lerp(r,0.1)+X*0.014,SEAM,Y)
+		# Two shallow access plates add readable scale cues on the near wing
+		# without changing its silhouette or distant mesh.
+		for station in [0.23,0.52]:
+			var front0=av.lerp(bv,station)
+			var front1=av.lerp(bv,station+0.075)
+			var back0=dv.lerp(cv,station)
+			var back1=dv.lerp(cv,station+0.075)
+			var hatch_a=front0.lerp(back0,0.18)+Y*0.002
+			var hatch_b=front1.lerp(back1,0.18)+Y*0.002
+			var hatch_c=front1.lerp(back1,0.43)+Y*0.002
+			var hatch_d=front0.lerp(back0,0.43)+Y*0.002
+			batch.face(hatch_a,hatch_b,hatch_c,hatch_d,trim,Y)
+			var inset_a=front0.lerp(back0,0.20)+Y*0.004
+			var inset_b=front1.lerp(back1,0.20)+Y*0.004
+			var inset_c=front1.lerp(back1,0.41)+Y*0.004
+			var inset_d=front0.lerp(back0,0.41)+Y*0.004
+			batch.face(inset_a,inset_b,inset_c,inset_d,paint.lerp(trim,0.28),Y)
 		if colors:
 			var center = av.lerp(bv,0.51).lerp(dv.lerp(cv,0.51),0.39)
 			_crest(center,(bv-av)*0.135-Z*(tip-leading)*0.135,-Z*(edge-tip+back-leading)*0.087,Y,trim)
@@ -2477,6 +3058,21 @@ uniform sampler2D alloy : hint_normal, filter_linear_mipmap_anisotropic, repeat_
 varying vec3 local_point;
 varying vec3 local_normal;
 
+float plate_hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453123);
+}
+
+float plate_noise(vec2 p) {
+	vec2 cell = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = plate_hash(cell);
+	float b = plate_hash(cell + vec2(1.0,0.0));
+	float c = plate_hash(cell + vec2(0.0,1.0));
+	float d = plate_hash(cell + vec2(1.0,1.0));
+	return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+
 void vertex() {
 	local_point = VERTEX;
 	local_normal = NORMAL;
@@ -2511,8 +3107,13 @@ void fragment() {
 		vec2 planar = (n.y >= max(n.z, n.x)) ? local_point.xz : ((n.x >= n.z) ? local_point.yz : local_point.xy);
 		vec2 uv = planar * vec2(0.59,0.44);
 		vec4 detail = texture(alloy,uv);
+		// Broad, quiet plate variation breaks up large paint areas without
+		// adding texture files or competing with the aircraft's livery.
+		float plate = plate_noise(planar * vec2(0.32,0.16));
+		float fine_plate = plate_noise(planar * vec2(1.7,0.82));
 		ALBEDO *= mix(0.48,1.055,detail.a);
-		ROUGHNESS += 0.15 * (1.0-detail.a);
+		ALBEDO *= 0.965 + plate * 0.07;
+		ROUGHNESS = clamp(0.35 + (plate - 0.5) * 0.12 + (fine_plate - 0.5) * 0.055 + 0.15 * (1.0-detail.a),0.26,0.64);
 		vec3 t = dFdx(VERTEX);
 		vec3 b = dFdy(VERTEX);
 		vec2 du = dFdx(uv);
@@ -3253,6 +3854,23 @@ func _shed(x,y,z,tint):
 	for i in 7:
 		_box(x,y+12,z+9*i-27,58,10,.55,tint)
 
+func _runway_digit(x,z,digit):
+	var segments=[]
+	match digit:
+		0: segments=["top","upper_left","upper_right","lower_left","lower_right","bottom"]
+		2: segments=["top","upper_right","middle","lower_left","bottom"]
+		7: segments=["top","upper_right","lower_right"]
+		9: segments=["top","upper_left","upper_right","middle","lower_right","bottom"]
+	for segment in segments:
+		match segment:
+			"top": _box(x,18.31,z-5.2,7.7,.10,.8,ivory)
+			"middle": _box(x,18.31,z,7.7,.10,.8,ivory)
+			"bottom": _box(x,18.31,z+5.2,7.7,.10,.8,ivory)
+			"upper_left": _box(x-3.45,18.31,z-2.6,.8,.10,5.2,ivory)
+			"upper_right": _box(x+3.45,18.31,z-2.6,.8,.10,5.2,ivory)
+			"lower_left": _box(x-3.45,18.31,z+2.6,.8,.10,5.2,ivory)
+			"lower_right": _box(x+3.45,18.31,z+2.6,.8,.10,5.2,ivory)
+
 func _airfield():
 	_box(0,18.015,0,100,.05,1680,concrete)
 	_box(0,18.07,0,84,.08,1660,asphalt)
@@ -3263,6 +3881,17 @@ func _airfield():
 		_box(67,18.36,z,58,.12,.8,stripe)
 	_box(96,18.36,0,.8,.12,1494,stripe)
 	for i in range(-18,19): _box(0,18.21,i*40,1.4,.09,25,ivory)
+	# Add touchdown blocks and runway designators to the existing single batch.
+	for direction in [-1.,1.]:
+		for distance in [420.,515.,610.]:
+			for side in [-1.,1.]:
+				_box(side*11,18.25,direction*distance,1.7,.10,14,ivory)
+	for runway in 2:
+		var direction=-1. if runway==0 else 1.
+		var digits=[0,9] if runway==0 else [2,7]
+		var z=direction*672.
+		_runway_digit(-5.6,z,digits[0])
+		_runway_digit(5.6,z,digits[1])
 	for s in [-1,1]:
 		_box(s*39,18.21,0,1.15,.12,1655,ivory)
 		_box(s*16,18.21,-535,6.3,.12,58,ivory)
@@ -3273,6 +3902,13 @@ func _airfield():
 			_lamp(42*s,18.47,i*35,Color("ddefff") if abs(i)<19 else stripe)
 			_lamp(96+s*15,18.61,i*33,Color("5389ff"))
 		for i in 20: _lamp((i-9.5)*4,18.5,s*823,Color("3dffc5") if s>0 else Color("ff6351"))
+	for i in range(-17,18): _box(170,18.24,i*34,1.0,.08,14,stripe)
+	for i in range(-3,4):
+		var stand_z=i*112
+		_box(134,18.24,stand_z-29,38,.08,.9,stripe)
+		_box(134,18.24,stand_z+29,38,.08,.9,stripe)
+		_box(115,18.24,stand_z,.9,.08,58,stripe)
+		_box(153,18.24,stand_z,.9,.08,58,stripe)
 	for i in range(-4,5):
 		if i: _shed(232,18,i*114,hangar)
 	_box(221,26,10,42,16,81,ivory,.5)
@@ -3434,9 +4070,12 @@ void fragment() {
 	water *= sea_light*(.79+.48*a.x);
 	vec3 reflect_color = mix(sky,sea_light*.42,cloud);
 	vec3 specular = (pow(sun,1690.0)*5.0+pow(sun,90.0)*.12)*(1.0-cloud)*sky_tint;
-	float foam = (1.0-smoothstep(1.0,5.,depth))*smoothstep(.25,.6,b.b+.13*swell);
+	float foam_noise = b.b+.13*swell+n.x*.12;
+	float foam = (1.0-smoothstep(.8,5.,depth))*smoothstep(.23,.58,foam_noise);
+	float wash = (1.0-smoothstep(4.,17.,depth))*smoothstep(.28,.62,a.b+.12*swell)*.24;
+	vec3 shore_tint = mix(sea_light*.72,vec3(.68,.79,.78),clamp(max(sea_light.r,max(sea_light.g,sea_light.b))*.52,0.,1.));
 	vec3 rgb = mix(water,reflect_color,fresnel)+specular;
-	ALBEDO = mix(rgb,sea_light*.85,foam*.8);
+	ALBEDO = mix(rgb,shore_tint,clamp(foam*.86+wash,0.,1.));
 }
 ````
 
@@ -4563,11 +5202,963 @@ editor/scale_with_editor_scale=false
 editor/convert_colors_with_editor_theme=false
 ````
 
+### Skybreak/game/ui/control_screens.gd
+
+````gdscript
+extends Control
+
+## Native Control replacements for the first menu and flight screen group.
+var panel
+var game
+var current_page := ""
+const PAGES := ["splash", "home", "campaign", "briefing", "loadout", "hangar", "loading", "pause", "quit", "result", "settings", "credits", "help", "bindings", "bindings_keyboard", "bindings_gamepad", "bindings_system"]
+const GOLD := Color("ffb338")
+const CYAN := Color("79eede")
+const WHITE := Color("f9fbfe")
+const MUTED := Color("b2c4d4")
+var ui_scale := 1.0
+var input_device := "KEYBOARD"
+var prompt_label: Label
+
+func setup(owner) -> void:
+	panel = owner
+	game = owner.game
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	if ResourceLoader.exists("res://ui/skybreak_theme.tres"):
+		theme = load("res://ui/skybreak_theme.tres")
+	sync()
+	_apply_ui_scale()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_apply_ui_scale()
+
+func _apply_ui_scale() -> void:
+	if game == null:
+		return
+	ui_scale = clampf(float(game.settings.get("ui_scale", 1.0)), 0.8, 1.3)
+	# Scale theme metrics and layout spacing while leaving the full-window scrim
+	# in viewport coordinates. Scaling this full-rect node clips content at 1.3x.
+	if theme != null:
+		if not has_meta("local_theme"):
+			theme = theme.duplicate()
+			set_meta("local_theme", true)
+		theme.default_base_scale = ui_scale
+	scale = Vector2.ONE
+
+func owns_page(page: String) -> bool:
+	return page in PAGES
+
+func sync() -> void:
+	var target = panel.page if owns_page(panel.page) else ""
+	if current_page == target:
+		return
+	current_page = target
+	for child in get_children():
+		remove_child(child)
+		child.queue_free()
+	visible = not target.is_empty()
+	if target.is_empty():
+		return
+	_build(target)
+	call_deferred("_focus_first_control")
+
+func rebuild() -> void:
+	current_page = ""
+	sync()
+
+func _build(page: String) -> void:
+	var scrim := ColorRect.new()
+	scrim.color = Color(0.012, 0.038, 0.071, 0.19 if page == "home" else 0.89)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(scrim)
+	if page == "home":
+		var shade := ColorRect.new()
+		shade.color = Color(0.012, 0.038, 0.071, 0.68)
+		shade.anchor_right = 0.55
+		shade.anchor_bottom = 1.0
+		shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(shade)
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 48)
+	margin.add_theme_constant_override("margin_right", 48)
+	margin.add_theme_constant_override("margin_top", 22)
+	margin.add_theme_constant_override("margin_bottom", 18)
+	add_child(margin)
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 14)
+	margin.add_child(root)
+	root.add_child(_header())
+	var body := Control.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root.add_child(body)
+	match page:
+		"splash": _splash(body)
+		"home": _home(body)
+		"campaign": _campaign(body)
+		"briefing": _briefing(body)
+		"loadout": _loadout(body)
+		"hangar": _hangar(body)
+		"loading": _loading(body)
+		"pause": _modal(body, false)
+		"quit": _modal(body, true)
+		"result": _result(body)
+		"settings": _settings(body)
+		"credits": _credits(body)
+		"help": _help(body)
+		"bindings": _bindings(body, "hub")
+		"bindings_keyboard": _bindings(body, "keyboard")
+		"bindings_gamepad": _bindings(body, "gamepad")
+		"bindings_system": _bindings(body, "system")
+	root.add_child(_footer())
+
+func _header() -> Control:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 42
+	row.add_theme_constant_override("separation", 12)
+	var brand := _label("✦  N O R T H S T A R   /   A I R   W I N G", 15, GOLD)
+	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brand.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(brand)
+	var status := _label("%s   /   %d XP   /   %d CR" % [game.pilot.rank_name().to_upper(), game.pilot.data.xp, game.pilot.data.credits], 14, MUTED)
+	status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(status)
+	return row
+
+func _footer() -> Control:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 28
+	var tracker_text := "●   KEYBOARD  /  GAMEPAD CONTROLS"
+	var tracker_color := MUTED
+	if bool(game.settings.get("gestures", false)):
+		tracker_text = "●   KEYBOARD  +  TRACKER %s" % game.input.status.to_upper()
+		tracker_color = CYAN if game.input.status == "tracking" else MUTED
+	var tracker := _label(tracker_text, 13, tracker_color)
+	tracker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(tracker)
+	var hints := {"KEYBOARD": "ENTER SELECT   /   ESC BACK   /   F11 FULLSCREEN", "MOUSE": "CLICK SELECT   /   ESC BACK", "GAMEPAD": "A SELECT   /   B BACK   /   START PAUSE"}
+	prompt_label = _label(hints[input_device], 13, MUTED)
+	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(prompt_label)
+	return row
+
+func _input(event: InputEvent) -> void:
+	var prior := input_device
+	if event is InputEventMouseButton or event is InputEventMouseMotion:
+		input_device = "MOUSE"
+	elif event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		input_device = "GAMEPAD"
+	elif event is InputEventKey:
+		input_device = "KEYBOARD"
+	if prior != input_device and is_instance_valid(prompt_label):
+		var hints := {"KEYBOARD": "ENTER SELECT   /   ESC BACK   /   F11 FULLSCREEN", "MOUSE": "CLICK SELECT   /   ESC BACK", "GAMEPAD": "A SELECT   /   B BACK   /   START PAUSE"}
+		prompt_label.text = hints[input_device]
+
+func _home(body: Control) -> void:
+	var split := HBoxContainer.new()
+	split.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	split.add_theme_constant_override("separation", 36)
+	body.add_child(split)
+	var menu := VBoxContainer.new()
+	menu.custom_minimum_size.x = 380
+	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu.alignment = BoxContainer.ALIGNMENT_CENTER
+	menu.add_theme_constant_override("separation", 8)
+	split.add_child(menu)
+	menu.add_child(_label("SKYBREAK", 72, WHITE, true))
+	menu.add_child(_label("COMBAT FLIGHT SIMULATOR", 15, GOLD))
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = 12
+	menu.add_child(spacer)
+	var rows := [["Campaign","campaign"],["Dogfight Arena","brief/7"],["Free Flight","brief/6"],["Flight School","brief/8"],["Hangar","hangar"],["Settings","settings"],["Credits","credits"]]
+	for i in rows.size():
+		var action: String = rows[i][1]
+		var button := _button("%02d    %s" % [i + 1, rows[i][0]], i == 0)
+		button.pressed.connect(_activate.bind(action))
+		menu.add_child(button)
+	var exit := _button("EXIT GAME", false)
+	exit.pressed.connect(_activate.bind("quit"))
+	menu.add_child(exit)
+	var hero_panel := PanelContainer.new()
+	hero_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var hero_style := StyleBoxFlat.new()
+	hero_style.bg_color = Color(0.012, 0.025, 0.042, 0.48)
+	hero_style.corner_radius_top_left = 6
+	hero_style.corner_radius_top_right = 6
+	hero_style.corner_radius_bottom_right = 6
+	hero_style.corner_radius_bottom_left = 6
+	hero_style.content_margin_left = 26.0
+	hero_style.content_margin_right = 26.0
+	hero_style.content_margin_top = 20.0
+	hero_style.content_margin_bottom = 20.0
+	hero_panel.add_theme_stylebox_override("panel", hero_style)
+	var hero := VBoxContainer.new()
+	hero.alignment = BoxContainer.ALIGNMENT_END
+	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero.add_theme_constant_override("separation", 7)
+	hero_panel.add_child(hero)
+	split.add_child(hero_panel)
+	var eyebrow := _label("ACTIVE AIRCRAFT", 14, WHITE)
+	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hero.add_child(eyebrow)
+	var airframe := _label(game.pilot.data.selected.to_upper(), 39, WHITE, true)
+	airframe.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hero.add_child(airframe)
+	var line := _label("The islands are open. Your wing is ready.", 17, MUTED)
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hero.add_child(line)
+
+func _campaign(body: Control) -> void:
+	var content := VBoxContainer.new()
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.add_theme_constant_override("separation", 8)
+	body.add_child(content)
+	content.add_child(_label("CAMPAIGN", 48, WHITE, true))
+	content.add_child(_label("ARCHIPELAGO   /   SELECT A SORTIE", 15, GOLD))
+	var area := HBoxContainer.new()
+	area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	area.add_theme_constant_override("separation", 20)
+	content.add_child(area)
+	var list := VBoxContainer.new()
+	list.custom_minimum_size.x = 380
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 5)
+	area.add_child(list)
+	for i in 6:
+		var data = game.mission.DATA[i]
+		var state = "CLEARED" if i in game.pilot.data.cleared else data.kind
+		var button := _button("0%d   %s   /   %s" % [i + 1, data.name, state], i == 0)
+		button.custom_minimum_size.y = 54
+		button.pressed.connect(_activate.bind("brief/" + str(i)))
+		list.add_child(button)
+	var map := MissionMap.new()
+	map.custom_minimum_size = Vector2(300, 230)
+	map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map.game = game
+	area.add_child(map)
+	var back := _button("BACK", false)
+	back.pressed.connect(_activate.bind("back"))
+	content.add_child(back)
+
+func _briefing(body: Control) -> void:
+	var data = game.mission.DATA[panel.choice]
+	var outer := HBoxContainer.new()
+	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	outer.add_theme_constant_override("separation", 24)
+	body.add_child(outer)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_theme_constant_override("separation", 12)
+	outer.add_child(details)
+	details.add_child(_label("FLIGHT BRIEFING   /   " + data.kind, 15, GOLD))
+	details.add_child(_label(data.name.to_upper(), 50, WHITE, true))
+	details.add_child(_body(data.brief, 22))
+	details.add_child(_body("OBJECTIVE   /   " + data.objective, 19, CYAN))
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_child(spacer)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	details.add_child(actions)
+	var launch := _button("LAUNCH FLIGHT", true)
+	launch.pressed.connect(_activate.bind("fly"))
+	actions.add_child(launch)
+	var loadout := _button("LOADOUT", false)
+	loadout.pressed.connect(_activate.bind("loadout"))
+	actions.add_child(loadout)
+	var back := _button("BACK", false)
+	back.pressed.connect(_activate.bind("back"))
+	actions.add_child(back)
+	var side := PanelContainer.new()
+	side.custom_minimum_size.x = 280
+	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(side)
+	var summary := VBoxContainer.new()
+	summary.add_theme_constant_override("separation", 12)
+	side.add_child(summary)
+	summary.add_child(_label("FLIGHT CONFIGURATION", 15, GOLD))
+	summary.add_child(_body("AIRCRAFT   /   " + game.pilot.data.selected.to_upper(), 18))
+	summary.add_child(_body("FLIGHT MODEL   /   " + panel.OPTIONS.difficulty[int(game.settings.difficulty)], 18))
+	var hangar := _button("CHOOSE AIRCRAFT", false)
+	hangar.pressed.connect(_activate.bind("hangar"))
+	summary.add_child(hangar)
+
+func _splash(body: Control) -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.add_child(center)
+	var stack := VBoxContainer.new()
+	stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_theme_constant_override("separation", 12)
+	center.add_child(stack)
+	stack.add_child(_label("SKYBREAK", 72, WHITE, true))
+	stack.add_child(_label("NORTHSTAR  /  AIR WING", 16, GOLD))
+	stack.add_child(_label("PRESS ANY KEY OR BUTTON", 14, MUTED))
+	var proceed := _button("CONTINUE TO MENU", true)
+	proceed.pressed.connect(_activate.bind("home"))
+	stack.add_child(proceed)
+
+func _loadout(body: Control) -> void:
+	var content := VBoxContainer.new()
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.add_theme_constant_override("separation", 10)
+	body.add_child(content)
+	content.add_child(_label("FLIGHT LOADOUT", 48, WHITE, true))
+	content.add_child(_label("AIRFRAME AND SORTIE UPGRADES", 15, GOLD))
+	var area := HBoxContainer.new()
+	area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	area.add_theme_constant_override("separation", 18)
+	content.add_child(area)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.add_theme_constant_override("separation", 10)
+	area.add_child(details)
+	details.add_child(_label(game.pilot.data.selected.to_upper(), 36, WHITE, true))
+	var model: int = game.pilot.HANGAR.find(game.pilot.data.selected)
+	var stats: Array = game.pilot.STATS[maxi(0, model)]
+	details.add_child(_body("POWER  %.0f%%     AGILITY  %.0f%%     ARMOR  %.0f%%" % [stats[0] * 100.0, stats[1] * 100.0, stats[2] * 100.0], 18, CYAN))
+	details.add_child(_body("Upgrade levels change aircraft performance and carry into the next sortie.", 17, MUTED))
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 7)
+	area.add_child(right)
+	for key in ["speed", "armor", "missiles", "flares"]:
+		var level: int = game.pilot.level_of(key)
+		var cost: int = game.pilot.price(key)
+		var text := "%s   /   LEVEL %d OF 4" % [key.to_upper(), level]
+		var purchase := "MAX" if level >= 4 else "%d CR" % cost
+		var button := _button(text + "     " + purchase, false)
+		button.disabled = level >= 4
+		button.pressed.connect(_activate.bind("buy/" + key))
+		right.add_child(button)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	content.add_child(actions)
+	var hangar := _button("CHOOSE AIRCRAFT", true)
+	hangar.pressed.connect(_activate.bind("hangar"))
+	actions.add_child(hangar)
+	var back := _button("BACK", false)
+	back.pressed.connect(_activate.bind("back"))
+	actions.add_child(back)
+
+func _hangar(body: Control) -> void:
+	var outer := HBoxContainer.new()
+	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	outer.add_theme_constant_override("separation", 18)
+	body.add_child(outer)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 300
+	left.add_theme_constant_override("separation", 7)
+	outer.add_child(left)
+	left.add_child(_label("HANGAR", 42, WHITE, true))
+	left.add_child(_label("SELECT AN AIRCRAFT", 15, GOLD))
+	for i in game.pilot.HANGAR.size():
+		var kind: String = game.pilot.HANGAR[i]
+		var owned: bool = kind in game.pilot.data.owned
+		var selected: bool = kind == game.pilot.data.selected
+		var status := "ACTIVE" if selected else ("OWNED" if owned else "%d CR" % game.pilot.COSTS[i])
+		var button := _button(kind + "   /   " + status, selected)
+		button.pressed.connect(_activate.bind("buy/" + kind))
+		left.add_child(button)
+	var back := _button("BACK", false)
+	back.pressed.connect(_activate.bind("back"))
+	left.add_child(back)
+	var display := VBoxContainer.new()
+	display.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	display.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	display.add_theme_constant_override("separation", 8)
+	outer.add_child(display)
+	var aircraft := AircraftPreview.new()
+	aircraft.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	aircraft.custom_minimum_size = Vector2(240, 250)
+	aircraft.game = game
+	aircraft.kind = game.pilot.data.selected
+	display.add_child(aircraft)
+	var title := _label(game.pilot.data.selected.to_upper(), 30, WHITE, true)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	display.add_child(title)
+	var rotate := HBoxContainer.new()
+	rotate.add_theme_constant_override("separation", 8)
+	display.add_child(rotate)
+	var left_turn := _button("ROTATE LEFT", false)
+	left_turn.pressed.connect(aircraft.rotate_by.bind(-0.45))
+	rotate.add_child(left_turn)
+	var right_turn := _button("ROTATE RIGHT", false)
+	right_turn.pressed.connect(aircraft.rotate_by.bind(0.45))
+	rotate.add_child(right_turn)
+
+func _loading(body: Control) -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.add_child(center)
+	var stack := VBoxContainer.new()
+	stack.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_theme_constant_override("separation", 10)
+	center.add_child(stack)
+	stack.add_child(_label("PREPARING SORTIE", 38, WHITE, true))
+	stack.add_child(_label("CHECKING AIRFRAME  /  LOADING ARCHIPELAGO", 15, GOLD))
+	var cancel := _button("CANCEL", false)
+	cancel.pressed.connect(_activate.bind("back"))
+	stack.add_child(cancel)
+
+func _credits(body: Control) -> void:
+	var content := VBoxContainer.new()
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.add_theme_constant_override("separation", 10)
+	body.add_child(content)
+	content.add_child(_label("CREDITS", 50, WHITE, true))
+	content.add_child(_label("SKYBREAK  /  NORTHSTAR AIR WING", 16, GOLD))
+	var summary := _body("Original single-player flight game.", 20, WHITE)
+	content.add_child(summary)
+	content.add_child(_body("Development assistance: GPT-6.3 Astra xhigh.", 17, MUTED))
+	content.add_child(_body("Project-created art and audio are listed in the asset notices.", 16, MUTED))
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.add_child(spacer)
+	var splash := _button("VIEW SPLASH SCREEN", false)
+	splash.pressed.connect(_activate.bind("splash"))
+	content.add_child(splash)
+	var back := _button("BACK", true)
+	back.pressed.connect(_activate.bind("back"))
+	content.add_child(back)
+
+func _help(body: Control) -> void:
+	var content := VBoxContainer.new()
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.add_theme_constant_override("separation", 8)
+	body.add_child(content)
+	content.add_child(_label("FLIGHT CONTROLS", 44, WHITE, true))
+	content.add_child(_label("KEYBOARD AND GAMEPAD BINDINGS", 15, GOLD))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 4)
+	scroll.add_child(rows)
+	var controls := [["Pitch down / up","key/pitch_negative","pad/pitch"],["Roll left / right","key/roll_negative","pad/roll"],["Yaw left / right","key/yaw_negative","pad/yaw"],["Throttle down / up","key/throttle_negative","pad/throttle"],["Fire guns","key/gun","pad/gun"],["Launch missile","key/missile","pad/missile"],["Lock target","key/lock","pad/lock"],["Release flares","key/flare","pad/flare"],["Boost","key/boost","pad/boost"],["Landing gear","key/gear","pad/gear"],["Previous / next weapon","key/prev","pad/prev"]]
+	for row in controls:
+		var line := HBoxContainer.new()
+		line.custom_minimum_size.y = 34
+		var name := _label(row[0], 16, WHITE)
+		name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(name)
+		var key_name := _label(panel.binding_label(row[1]), 15, CYAN)
+		key_name.custom_minimum_size.x = 110
+		line.add_child(key_name)
+		var pad_name := _label(panel.binding_label(row[2]), 15, GOLD)
+		pad_name.custom_minimum_size.x = 110
+		line.add_child(pad_name)
+		rows.add_child(line)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	content.add_child(actions)
+	var keys := _button("KEYBOARD BINDINGS", true)
+	keys.pressed.connect(_activate.bind("bindings_keyboard"))
+	actions.add_child(keys)
+	var pad := _button("GAMEPAD BINDINGS", false)
+	pad.pressed.connect(_activate.bind("bindings_gamepad"))
+	actions.add_child(pad)
+	var back := _button("BACK", false)
+	back.pressed.connect(_activate.bind("back"))
+	actions.add_child(back)
+
+func _bindings(body: Control, device: String) -> void:
+	var content := VBoxContainer.new()
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.add_theme_constant_override("separation", 7)
+	body.add_child(content)
+	var heading := HBoxContainer.new()
+	content.add_child(heading)
+	heading.add_child(_label("INPUT BINDINGS", 40, WHITE, true))
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(spacer)
+	for item in [["KEYBOARD","bindings_keyboard"],["GAMEPAD","bindings_gamepad"],["SYSTEM","bindings_system"]]:
+		var tab := _button(item[0], (device == "keyboard" and item[1] == "bindings_keyboard") or (device == "gamepad" and item[1] == "bindings_gamepad") or (device == "system" and item[1] == "bindings_system"))
+		tab.pressed.connect(_activate.bind(item[1]))
+		heading.add_child(tab)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 4)
+	scroll.add_child(rows)
+	if device == "hub":
+		rows.add_child(_body("Choose a device below. Select a row and press a key or move the required controller control. Escape cancels capture.", 19, MUTED))
+		for item in [["Keyboard and mouse","bindings_keyboard"],["Gamepad","bindings_gamepad"],["System shortcuts","bindings_system"]]:
+			var button := _button(item[0], item[0] == "Keyboard and mouse")
+			button.pressed.connect(_activate.bind(item[1]))
+			rows.add_child(button)
+	else:
+		var labels := {}
+		var slots: Array = []
+		if device == "keyboard":
+			labels = {"pitch_negative":"Pitch down","pitch_positive":"Pitch up","roll_negative":"Roll left","roll_positive":"Roll right","yaw_negative":"Yaw left","yaw_positive":"Yaw right","throttle_negative":"Throttle down","throttle_positive":"Throttle up"}
+			for slot in labels: slots.append(["key", slot, labels[slot]])
+			for slot in panel.ACTION_SLOTS: slots.append(["key", slot, panel.ACTION_LABELS[slot]])
+		elif device == "gamepad":
+			for slot in panel.AXIS_SLOTS: slots.append(["pad", slot, panel.AXIS_LABELS[panel.AXIS_SLOTS.find(slot)]])
+			for slot in panel.ACTION_SLOTS: slots.append(["pad", slot, panel.ACTION_LABELS[slot]])
+		else:
+			for slot in panel.SYSTEM_SLOTS: slots.append(["syskey", slot, panel.SYSTEM_LABELS[slot]])
+		for entry in slots:
+			var prefix: String = entry[0]
+			var slot: String = entry[1]
+			var line := HBoxContainer.new()
+			line.custom_minimum_size.y = 44
+			var name := _label(entry[2], 16, WHITE)
+			name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			line.add_child(name)
+			var target := prefix + "/" + slot
+			if device == "system":
+				var key_button := _button(panel.binding_label("syskey/" + slot), false)
+				key_button.pressed.connect(_activate.bind("bind/syskey/" + slot))
+				line.add_child(key_button)
+				var pad_button := _button(panel.binding_label("syspad/" + slot), false)
+				pad_button.pressed.connect(_activate.bind("bind/syspad/" + slot))
+				line.add_child(pad_button)
+			else:
+				var binding := _button(panel.binding_label(target), false)
+				binding.pressed.connect(_activate.bind("bind/" + target))
+				line.add_child(binding)
+			rows.add_child(line)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	content.add_child(actions)
+	var reset := _button("RESTORE DEFAULTS", false)
+	reset.pressed.connect(_activate.bind("reset_system" if device == "system" else ("reset_gamepad" if device == "gamepad" else "reset_keyboard")))
+	if device != "hub": actions.add_child(reset)
+	var back := _button("BACK", true)
+	back.pressed.connect(_activate.bind("back"))
+	actions.add_child(back)
+
+func _modal(body: Control, quitting: bool) -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(420, 300)
+	center.add_child(card)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 12)
+	card.add_child(stack)
+	stack.add_child(_label("NORTHSTAR  /  " + ("EXIT FLIGHT" if quitting else "FLIGHT PAUSED"), 15, GOLD))
+	stack.add_child(_label("LEAVE THE SKY?" if quitting else "PAUSED", 40, WHITE, true))
+	var resume := _button("CANCEL" if quitting else "RESUME FLIGHT", true)
+	resume.pressed.connect(_activate.bind("back"))
+	stack.add_child(resume)
+	if not quitting:
+		var settings := _button("SETTINGS", false)
+		settings.pressed.connect(_activate.bind("settings"))
+		stack.add_child(settings)
+	var final := _button("QUIT GAME" if quitting else "MAIN MENU", false)
+	final.pressed.connect(_activate.bind("exit" if quitting else "home"))
+	stack.add_child(final)
+
+func _result(body: Control) -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.add_child(center)
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(560, 330)
+	center.add_child(card)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 12)
+	card.add_child(stack)
+	stack.add_child(_label(game.mission.info().kind + "  /  DEBRIEF", 15, GOLD))
+	stack.add_child(_label(game.mission.result.to_upper(), 42, WHITE, true))
+	stack.add_child(_body("SCORE  %d     /     DESTROYED  %d" % [game.mission.score, game.combat.kills], 19))
+	stack.add_child(_body("XP EARNED  %d     /     CREDITS  %d" % [game.pilot.payout[0], game.pilot.payout[1]], 19, CYAN))
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	stack.add_child(actions)
+	if game.mission.won and game.mission.id < 5:
+		var next := _button("NEXT MISSION", true)
+		next.pressed.connect(_activate.bind("next"))
+		actions.add_child(next)
+	var retry := _button("FLY AGAIN", false)
+	retry.pressed.connect(_activate.bind("again"))
+	actions.add_child(retry)
+	var home := _button("MAIN MENU", false)
+	home.pressed.connect(_activate.bind("home"))
+	actions.add_child(home)
+
+func _settings(body: Control) -> void:
+	var content := VBoxContainer.new()
+	content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	content.add_theme_constant_override("separation", 8)
+	body.add_child(content)
+	var heading := VBoxContainer.new()
+	heading.add_theme_constant_override("separation", 8)
+	content.add_child(heading)
+	var title_row := HBoxContainer.new()
+	heading.add_child(title_row)
+	title_row.add_child(_label("SETTINGS", 42, WHITE, true))
+	var title_spacer := Control.new()
+	title_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_row.add_child(title_spacer)
+	var tab_row := HBoxContainer.new()
+	tab_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tab_row.add_theme_constant_override("separation", 8)
+	heading.add_child(tab_row)
+	var names := ["GRAPHICS", "CONTROLS", "AUDIO", "ACCESSIBILITY"]
+	for i in names.size():
+		var tab := _button(names[i], i == panel.section)
+		tab.custom_minimum_size.x = 0
+		tab.add_theme_font_size_override("font_size", 15)
+		tab.clip_text = false
+		tab.pressed.connect(_select_settings_section.bind(i))
+		tab_row.add_child(tab)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(scroll)
+	var columns := HBoxContainer.new()
+	columns.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_theme_constant_override("separation", 64)
+	scroll.add_child(columns)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 0
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", 8)
+	columns.add_child(left)
+	var right := VBoxContainer.new()
+	right.custom_minimum_size.x = 0
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 8)
+	columns.add_child(right)
+	var fields := _setting_fields(panel.section)
+	for i in fields.size():
+		var host: VBoxContainer = left if i < int(ceil(float(fields.size()) / 2.0)) else right
+		var field: Array = fields[i]
+		host.add_child(_setting_row(str(field[0]), str(field[1])))
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 10)
+	content.add_child(actions)
+	if panel.section == 1:
+		var bindings := _button("CONFIGURE INPUT BINDINGS", true)
+		bindings.pressed.connect(_activate.bind("bindings"))
+		actions.add_child(bindings)
+		var recalibrate := _button("RECALIBRATE HAND INPUT", false)
+		recalibrate.pressed.connect(_activate.bind("calibrate"))
+		actions.add_child(recalibrate)
+	var back := _button("BACK", false)
+	back.pressed.connect(_activate.bind("back"))
+	actions.add_child(back)
+
+func _setting_fields(section: int) -> Array:
+	match section:
+		0: return [["Quality","quality"],["3D upscaler","upscaler"],["Anti-aliasing","antialiasing"],["Render scale","scale"],["Frame cap","fps"],["Time of day","time"],["Weather","weather"],["Sun shadows","shadows"],["Ambient occlusion","ssao"],["Bloom","bloom"],["Motion blur","blur"],["Tone mapping","tonemap"],["Lens flare","lens"],["Film grain","grain"],["Camera shake","shake"]]
+		1: return [["Flight model","difficulty"],["Gesture input","gestures"],["Camera preview","preview"],["Mouse aim","mouse_aim"],["Invert pitch","pitch_invert"],["Roll sensitivity","roll"],["Pitch sensitivity","pitch"],["Yaw sensitivity","yaw"],["Controller dead zone","dead_zone"],["Response curve","response_curve"],["Camera FOV","camera_fov"],["Shake strength","shake_strength"],["VSync","vsync"]]
+		2: return [["Master volume","master"],["Music volume","music"],["Flight and radio","sfx"]]
+		_: return [["UI scale","ui_scale"],["HUD display","hud_mode"],["Subtitles","subtitles"],["Colorblind aid","colorblind"],["Reduce flashing","reduce_flashing"],["Reduce camera shake","shake"]]
+
+func _setting_row(label_text: String, key: String) -> Control:
+	var row := HBoxContainer.new()
+	row.custom_minimum_size.y = 50
+	row.add_theme_constant_override("separation", 8)
+	var label := _label(label_text, 16, WHITE)
+	label.custom_minimum_size.x = 150
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(label)
+	if key in panel.OPTIONS or key in ["hud_mode", "colorblind"]:
+		var option := OptionButton.new()
+		option.custom_minimum_size.x = 132
+		option.size_flags_horizontal = Control.SIZE_SHRINK_END
+		option.focus_mode = Control.FOCUS_ALL
+		var values: Array = panel.OPTIONS[key] if key in panel.OPTIONS else (["Full","Minimal","Off"] if key == "hud_mode" else ["Off","Protanopia","Deuteranopia","Tritanopia"])
+		for value in values: option.add_item(str(value))
+		var selected := int(game.settings[key])
+		if key == "fps":
+			selected = values.find(selected)
+		option.select(maxi(0, selected))
+		option.item_selected.connect(_set_option.bind(key))
+		row.add_child(option)
+	elif key in panel.SLIDERS or key == "ui_scale":
+		var slider := HSlider.new()
+		var bounds: Array = panel.SLIDERS.get(key, [0.8, 1.3])
+		slider.min_value = bounds[0]
+		slider.max_value = bounds[1]
+		slider.step = 0.01
+		slider.value = float(game.settings.get(key, 1.0))
+		slider.custom_minimum_size.x = 132
+		slider.size_flags_horizontal = Control.SIZE_SHRINK_END
+		slider.focus_mode = Control.FOCUS_ALL
+		slider.value_changed.connect(_set_slider.bind(key))
+		row.add_child(slider)
+	else:
+		var toggle := OptionButton.new()
+		toggle.custom_minimum_size.x = 132
+		toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
+		toggle.focus_mode = Control.FOCUS_ALL
+		toggle.add_item("Off")
+		toggle.add_item("On")
+		toggle.select(1 if bool(game.settings.get(key, false)) else 0)
+		toggle.item_selected.connect(_set_boolean_option.bind(key))
+		row.add_child(toggle)
+	return row
+
+func _select_settings_section(section: int) -> void:
+	panel.section = section
+	rebuild()
+
+func _set_option(index: int, key: String) -> void:
+	if key == "quality":
+		game.graphics.preset(index)
+	else:
+		var values: Array = panel.OPTIONS[key] if key in panel.OPTIONS else ([0, 1, 2] if key == "hud_mode" else [0, 1, 2, 3])
+		game.settings[key] = values[index] if key == "fps" else index
+	_apply_setting(key)
+
+func _set_slider(value: float, key: String) -> void:
+	game.settings[key] = value
+	_apply_setting(key)
+
+func _set_toggle(enabled: bool, key: String) -> void:
+	game.settings[key] = enabled
+	_apply_setting(key)
+
+func _set_boolean_option(index: int, key: String) -> void:
+	game.settings[key] = index == 1
+	_apply_setting(key)
+
+func _apply_setting(key: String) -> void:
+	game.graphics.apply()
+	if key == "vsync":
+		game.apply_sync_settings()
+	if key == "ui_scale":
+		_apply_ui_scale()
+	game.save_settings()
+
+func _focus_first_control() -> void:
+	if not is_inside_tree() or not visible:
+		return
+	var pending: Array[Node] = [self]
+	while not pending.is_empty():
+		var node: Node = pending.pop_front()
+		if node is Control and node != self and node.focus_mode != Control.FOCUS_NONE and node.is_visible_in_tree() and not node is Label:
+			node.grab_focus()
+			return
+		for child in node.get_children():
+			pending.append(child)
+
+func _label(text: String, font_size: int, color: Color, display := false) -> Label:
+	var result := Label.new()
+	result.text = text
+	result.add_theme_color_override("font_color", color)
+	result.add_theme_font_size_override("font_size", font_size)
+	if display:
+		result.add_theme_font_override("font", load("res://fonts/Display.ttf"))
+	return result
+
+func _body(text: String, font_size: int, color := WHITE) -> Label:
+	var result := _label(text, font_size, color)
+	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return result
+
+func _button(text: String, primary: bool) -> Button:
+	var result := Button.new()
+	result.text = text
+	result.custom_minimum_size.y = 48
+	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	result.focus_mode = Control.FOCUS_ALL
+	result.add_theme_font_size_override("font_size", 17)
+	if primary:
+		var normal := StyleBoxFlat.new()
+		normal.bg_color = Color("ffb338")
+		normal.border_color = Color("ffd27a")
+		normal.border_width_left = 1
+		normal.border_width_top = 1
+		normal.border_width_right = 1
+		normal.border_width_bottom = 2
+		normal.corner_radius_top_left = 3
+		normal.corner_radius_top_right = 3
+		normal.corner_radius_bottom_right = 3
+		normal.corner_radius_bottom_left = 3
+		normal.content_margin_left = 16.0
+		normal.content_margin_right = 16.0
+		normal.content_margin_top = 8.0
+		normal.content_margin_bottom = 8.0
+		var hover: StyleBoxFlat = normal.duplicate()
+		hover.bg_color = Color("ffd27a")
+		var pressed: StyleBoxFlat = normal.duplicate()
+		pressed.bg_color = Color("dc8a24")
+		var focused := StyleBoxFlat.new()
+		focused.bg_color = Color(0, 0, 0, 0)
+		focused.border_color = CYAN
+		focused.border_width_left = 2
+		focused.border_width_top = 2
+		focused.border_width_right = 2
+		focused.border_width_bottom = 2
+		focused.corner_radius_top_left = 4
+		focused.corner_radius_top_right = 4
+		focused.corner_radius_bottom_right = 4
+		focused.corner_radius_bottom_left = 4
+		result.add_theme_stylebox_override("normal", normal)
+		result.add_theme_stylebox_override("hover", hover)
+		result.add_theme_stylebox_override("pressed", pressed)
+		result.add_theme_stylebox_override("hover_pressed", pressed)
+		result.add_theme_stylebox_override("focus", focused)
+		result.add_theme_color_override("font_color", Color("111c27"))
+		result.add_theme_color_override("font_hover_color", Color("111c27"))
+		result.add_theme_color_override("font_pressed_color", Color("111c27"))
+		result.add_theme_color_override("font_focus_color", Color("111c27"))
+	return result
+
+func _activate(action: String) -> void:
+	panel.activate(action)
+	rebuild()
+
+class AircraftPreview extends SubViewportContainer:
+	var game
+	var kind := "Kestrel"
+	var viewport: SubViewport
+	var model: Node3D
+	var camera: Camera3D
+	var drag := false
+	var last_mouse := Vector2.ZERO
+
+	func _ready() -> void:
+		stretch = true
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		viewport = SubViewport.new()
+		viewport.size = Vector2i(960, 540)
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		viewport.transparent_bg = false
+		viewport.own_world_3d = true
+		add_child(viewport)
+		var environment := WorldEnvironment.new()
+		var env := Environment.new()
+		env.background_mode = Environment.BG_COLOR
+		env.background_color = Color("101e2b")
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_color = Color(0.42, 0.49, 0.59)
+		env.ambient_light_energy = 0.42
+		env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		env.glow_enabled = false
+		environment.environment = env
+		viewport.add_child(environment)
+		var light := DirectionalLight3D.new()
+		light.rotation_degrees = Vector3(-38, -32, 0)
+		light.light_energy = 0.72
+		light.shadow_enabled = true
+		viewport.add_child(light)
+		camera = Camera3D.new()
+		camera.keep_aspect = Camera3D.KEEP_HEIGHT
+		camera.fov = 42.0
+		camera.position = Vector3(0.0, 7.5, 15.0)
+		viewport.add_child(camera)
+		camera.current = true
+		camera.look_at(Vector3(0.0, 0.0, 0.0))
+		show_aircraft()
+
+	func show_aircraft() -> void:
+		if model != null:
+			model.queue_free()
+		model = game.fleet.make(kind, 1)
+		model.rotation.y = -0.4
+		viewport.add_child(model)
+		_frame_aircraft()
+		queue_redraw()
+
+	func _frame_aircraft() -> void:
+		if camera == null or model == null:
+			return
+		var bounds := AABB()
+		var found := false
+		for child in model.get_children():
+			if child is MeshInstance3D and child.mesh != null:
+				var mesh_bounds: AABB = child.mesh.get_aabb()
+				for corner in [
+					mesh_bounds.position,
+					mesh_bounds.position + Vector3(mesh_bounds.size.x, 0.0, 0.0),
+					mesh_bounds.position + Vector3(0.0, mesh_bounds.size.y, 0.0),
+					mesh_bounds.position + Vector3(0.0, 0.0, mesh_bounds.size.z),
+					mesh_bounds.position + Vector3(mesh_bounds.size.x, mesh_bounds.size.y, 0.0),
+					mesh_bounds.position + Vector3(mesh_bounds.size.x, 0.0, mesh_bounds.size.z),
+					mesh_bounds.position + Vector3(0.0, mesh_bounds.size.y, mesh_bounds.size.z),
+					mesh_bounds.position + mesh_bounds.size
+				]:
+					var point: Vector3 = model.transform * child.transform * corner
+					if not found:
+						bounds = AABB(point, Vector3.ZERO)
+						found = true
+					else:
+						bounds = bounds.expand(point)
+		if not found:
+			return
+		var target := bounds.position + bounds.size * 0.5
+		var vertical_half_tangent := tan(deg_to_rad(camera.fov) * 0.5)
+		var aspect := float(viewport.size.x) / maxf(float(viewport.size.y), 1.0)
+		var horizontal_half_tangent := vertical_half_tangent * aspect
+		var horizontal_span := maxf(bounds.size.x, bounds.size.z)
+		var distance := maxf(7.0, horizontal_span * 0.5 / maxf(horizontal_half_tangent, 0.01) * 0.72)
+		distance = maxf(distance, bounds.size.y * 0.5 / maxf(vertical_half_tangent, 0.01) * 0.72)
+		var view_direction := Vector3(0.0, 0.38, 1.0).normalized()
+		camera.position = target + view_direction * distance
+		camera.look_at(target, Vector3.UP)
+
+	func rotate_by(amount: float) -> void:
+		if model != null:
+			model.rotation.y += amount
+			_frame_aircraft()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			drag = event.pressed
+			last_mouse = event.position
+			accept_event()
+		elif event is InputEventMouseMotion and drag and model != null:
+			model.rotation.y += (event.position.x - last_mouse.x) * 0.012
+			last_mouse = event.position
+			_frame_aircraft()
+			accept_event()
+
+class MissionMap extends Control:
+	var game
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.08, 0.12, 0.92), true)
+		var center := size * 0.5
+		var extent := minf(size.x, size.y)
+		for i in 5:
+			draw_arc(center, extent * (0.10 + float(i) * 0.065), 0.0, TAU, 72, Color(0.47, 0.8, 0.79, 0.17), 1.0, true)
+		var anchors := [Vector2(0.39,0.68),Vector2(0.58,0.55),Vector2(0.69,0.38),Vector2(0.47,0.34),Vector2(0.3,0.47),Vector2(0.57,0.77)]
+		var previous := Vector2.ZERO
+		for i in anchors.size():
+			var point := Vector2(anchors[i].x * size.x, anchors[i].y * size.y)
+			if i > 0:
+				draw_line(previous, point, Color(0.37, 0.75, 0.8, 0.48), 2.0, true)
+			var cleared: bool = i in game.pilot.data.cleared
+			draw_circle(point, 7.0, CYAN if cleared else GOLD)
+			draw_arc(point, 13.0, 0.0, TAU, 32, WHITE, 1.2, true)
+			previous = point
+		draw_string(ThemeDB.fallback_font, Vector2(12, size.y - 12), "NORTHSTAR   /   ROUTE MAP", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, MUTED)
+````
+
+### Skybreak/game/ui/control_screens.gd.uid
+
+````text
+uid://cn36arco8lo2q
+````
+
 ### Skybreak/game/ui/hud.gd
 
 ````gdscript
 extends "res://ui/ink.gd"
 var debug=false
+var tuning_debug=false
+var tuning_cursor=0
 var map_open=false
 var board_open=false
 var dragging=false
@@ -4619,17 +6210,83 @@ func handle(e):
 
 func _draw():
 	if game.state!="playing": return
-	if game.camera_mode==1: cockpit()
+	var mode=int(game.settings.get("hud_mode",0))
+	if mode==2:
+		objective_cue()
+		offscreen_cues(true)
+		warnings()
+		missile_cue()
+		critical_status()
+		damage_status()
+		radio_subtitle()
+		return
 	if game.camera_mode in [0,1]: horizon()
-	contacts()
-	compass()
-	instruments()
-	radar(Vector2(166,728),111.)
-	tracking()
+	if mode==1:
+		objective_cue()
+		offscreen_cues(true)
+		minimal_instruments()
+		critical_status()
+		damage_status()
+	else:
+		contacts()
+		compass()
+		instruments()
+		radar(Vector2(166,728),111.)
+		tracking()
 	warnings()
+	missile_cue()
 	if map_open: map_screen()
 	if board_open: board()
-	if debug: telemetry()
+	if debug and OS.is_debug_build(): telemetry()
+	if tuning_debug and OS.is_debug_build(): tuning_panel()
+	radio_subtitle()
+
+func offscreen_cues(essential_only:=false):
+	for unit in game.squad.units:
+		if unit.hp<=0: continue
+		if essential_only and not is_same(unit,game.squad.target): continue
+		project(unit.pos,team_color(unit.team),unit.team)
+	if m.markers.size()>0: project(m.markers[0],GOLD)
+
+func team_color(team:int) -> Color:
+	var index=clampi(team,0,2)
+	var mode=int(game.settings.get("colorblind",0))
+	if mode<=0: return colors[index]
+	var palettes=[
+		[Color("e69f00"),Color("0072b2"),Color("999999")],
+		[Color("d55e00"),Color("56b4e9"),Color("f0e442")],
+		[Color("aa4499"),Color("009e73"),Color("ddcc77")]
+	]
+	return palettes[clampi(mode-1,0,palettes.size()-1)][index]
+
+func minimal_instruments() -> void:
+	box(42,754,212,104,Color(.015,.045,.072,.78))
+	box(1346,754,212,104,Color(.015,.045,.072,.78))
+	micro(60,779,"SPEED  /  KT",CYAN,14)
+	title(148,837,str(roundi(f.speed*1.94384)),39,WHITE,1)
+	micro(1364,779,"ALTITUDE  /  M",CYAN,14)
+	title(1470,837,str(roundi(f.pos.y)),39,WHITE,1)
+	var hull=clampf(f.hp/100.0,0.0,1.0)
+	micro(800,863,"HULL  %03d%%"%roundi(f.hp),RED if hull<.35 else WHITE,14,1)
+	bar(710,872,180,4,hull,RED if hull<.35 else CYAN)
+
+func team_label(team:int) -> String:
+	return ["HOSTILE","FRIENDLY","NEUTRAL"][clampi(team,0,2)]
+
+func team_marker(p:Vector2,team:int,col:Color,radius:=9.0) -> void:
+	if team==0:
+		var diamond_points=PackedVector2Array([p+Vector2.UP*radius,p+Vector2.RIGHT*radius,p+Vector2.DOWN*radius,p+Vector2.LEFT*radius,p+Vector2.UP*radius])
+		draw_colored_polygon(PackedVector2Array([p+Vector2.UP*radius,p+Vector2.RIGHT*radius,p+Vector2.DOWN*radius,p+Vector2.LEFT*radius]),col)
+		draw_polyline(diamond_points,WHITE,1.5,true)
+	elif team==1:
+		draw_circle(p,radius,col)
+		draw_arc(p,radius,0,TAU,24,WHITE,1.5,true)
+		line(p+Vector2(-radius*.5,0),p+Vector2(radius*.5,0),WHITE,1.5)
+		line(p+Vector2(0,-radius*.5),p+Vector2(0,radius*.5),WHITE,1.5)
+	else:
+		var triangle=PackedVector2Array([p+Vector2(0,-radius),p+Vector2(radius*.86,radius*.5),p+Vector2(-radius*.86,radius*.5)])
+		draw_colored_polygon(triangle,col)
+		draw_polyline(PackedVector2Array([triangle[0],triangle[1],triangle[2],triangle[0]]),WHITE,1.5,true)
 
 func compass():
 	var head=fposmod(rad_to_deg(f.heading),360.)
@@ -4729,7 +6386,15 @@ func instruments():
 		micro(800,857,"R   TARGET      F   MISSILE      C   FLARE      V   VIEW      F1   HELP",WHITE,15,1,true)
 	if f.gear or f.boost or f.grounded: micro(800,810,"ON RUNWAY" if f.grounded else ("GEAR DOWN" if f.gear else "BOOST"),GOLD,18,1,true)
 
-func project(pos,col):
+func objective_cue() -> void:
+	# Minimal and Off retain the current objective so the pilot can fly without
+	# carrying the full instrument stack.
+	box(42,32,444,92,SHADE)
+	box(42,32,4,92,GOLD)
+	micro(59,59,m.info().kind,GOLD,15)
+	para(59,91,m.objective,400,17)
+
+func project(pos,col,team:=-1):
 	var cam=game.camera
 	var local=cam.to_local(pos)
 	if local.z<-.1:
@@ -4743,14 +6408,15 @@ func project(pos,col):
 	var b=tip-d*20
 	var a=d.orthogonal()*9
 	draw_colored_polygon([tip,b-a,b+d*6,b+a],col)
+	if team>=0: team_marker(tip,team,col,5.0)
 	return null
 
 func contacts():
 	occupied.assign([Rect2(220,305,226,278),Rect2(1153,305,226,278),Rect2(1280,762,286,125),Rect2(35,31,452,110),Rect2(1300,24,279,152),Rect2(38,598,256,277)])
 	for u in game.squad.units:
 		if u.hp<=0: continue
-		var clr=colors[u.team]
-		var p=project(u.pos,clr)
+		var clr=team_color(u.team)
+		var p=project(u.pos,clr,u.team)
 		if p==null: continue
 		var dist=f.pos.distance_to(u.pos)
 		var selected=is_same(game.squad.target,u)
@@ -4763,10 +6429,10 @@ func contacts():
 				var q=game.camera.unproject_position(lead)
 				line(p,q,Color(t,.62),1.5)
 				draw_arc(q,8,0,TAU,24,t,2,true)
-		diamond(p,14 if selected else 10,clr)
+		team_marker(p,u.team,clr,14.0 if selected else 10.0)
 		var at=p+Vector2(21,-66 if selected else -58)
 		at.x=clampf(at.x,32,1372)
-		var r=Rect2(at,Vector2(190,48))
+		var r=Rect2(at,Vector2(190,58))
 		var original=r.position
 		for k in 24:
 			var busy=false
@@ -4774,16 +6440,16 @@ func contacts():
 				if other.intersects(r): busy=true; break
 			if not busy: break
 			var shift=(1+int(k/2))*51
-			r.position.y=clampf(original.y+shift*(1 if k%2 else -1),100,747)
+			r.position.y=clampf(original.y+shift*(1 if k%2 else -1),100,737)
 			if k==9: r.position.x=clampf(p.x-206,32,1372)
 		occupied.append(r)
 		var a=r.position
 		line(p+Vector2(6,-6),a+Vector2(2,41),Color(clr,.78),1.3)
 		draw_rect(r,Color(.015,.041,.07,.79))
-		micro(a.x+8,a.y+19,u.name,clr,15)
+		micro(a.x+8,a.y+19,team_label(u.team),clr,14)
 		micro(a.x+181,a.y+19,("%.1f KM"%(dist*.001)) if dist>=1000 else ("%d M"%dist),WHITE,14,2)
-		micro(a.x+8,a.y+39,u.kind.to_upper(),DIM,14)
-		bar(a.x+108,a.y+31,73,5,u.hp/u.max_hp,clr)
+		micro(a.x+8,a.y+39,u.name+"  /  "+u.kind.to_upper(),DIM,13)
+		bar(a.x+8,a.y+47,173,5,u.hp/u.max_hp,clr)
 	if m.id==4:
 		for i in mini(3,m.markers.size()):
 			var pt=m.markers[i]
@@ -4814,7 +6480,7 @@ func radar(center,r):
 	for u in game.squad.units:
 		var v=Vector2(u.pos.x-f.pos.x,u.pos.z-f.pos.z).rotated(-f.heading)
 		var p=center+(v*r/zoom).limit_length(r-5)
-		draw_circle(p,5,colors[u.team])
+		team_marker(p,u.team,team_color(u.team),5.0)
 		if is_same(u,game.squad.target): diamond(p,10,GOLD)
 	if m.markers:
 		var v=Vector2(m.markers[0].x-f.pos.x,m.markers[0].z-f.pos.z).rotated(-f.heading)
@@ -4839,7 +6505,8 @@ func tracking():
 
 func warnings():
 	var alerts=[]
-	if c.incoming: alerts.append("MISSILE INCOMING    /    C")
+	if c.incoming: alerts.append("MISSILE INCOMING    /    %s    /    C"%missile_direction())
+	if c.hurt>.14: alerts.append("AIRFRAME HIT    /    HULL %d%%"%roundi(f.hp))
 	if not f.grounded:
 		var a=f.pos+f.vel*1.75
 		if a.y<game.world.height_at(a.x,a.z)+55 and not f.gear: alerts.append("PULL UP")
@@ -4855,6 +6522,48 @@ func warnings():
 		var w=maxf(260,BODY.get_string_size(game.notice,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x+48)
 		box(800.-w*.5,228,w,41,SHADE)
 		label(800,255,game.notice,20,GOLD,BODY,1)
+
+func missile_direction() -> String:
+	var local=game.camera.to_local(c.incoming_pos)
+	var parts=[]
+	parts.append("REAR" if local.z>0.1 else "AHEAD")
+	var depth=maxf(absf(local.z),1.0)
+	if absf(local.x)/depth>.14: parts.append("RIGHT" if local.x>0.0 else "LEFT")
+	if absf(local.y)/depth>.12: parts.append("HIGH" if local.y>0.0 else "LOW")
+	return " ".join(parts)
+
+func missile_cue() -> void:
+	if not c.incoming: return
+	var point=project(c.incoming_pos,RED)
+	if point==null: return
+	draw_arc(point,17.0,0.0,TAU,32,RED,2.8,true)
+	draw_arc(point,24.0,0.0,TAU,32,Color(RED,.58),1.2,true)
+	micro(point.x,point.y+35.0,"MISSILE",RED,14,1,true)
+
+func critical_status() -> void:
+	var target=game.squad.target
+	if target.is_empty() and not c.locked: return
+	var state="WEAPON LOCK" if c.locked else "TARGET SELECTED"
+	var target_name=str(target.get("name","CONTACT")) if not target.is_empty() else "CONTACT"
+	box(624,265,352,48,Color(.015,.045,.072,.9))
+	edge(624,265,352,48,CYAN if c.locked else GOLD,1.5)
+	micro(800,295,state+"    /    "+target_name,CYAN if c.locked else GOLD,17,1,true)
+	if c.locked: bar(642,303,316,3,1.0,CYAN)
+
+func damage_status() -> void:
+	if c.hurt<=.14 and f.hp>35.0: return
+	var critical=f.hp<=35.0
+	var text="HULL CRITICAL" if critical else "AIRFRAME DAMAGED"
+	box(624,325,352,42,Color(.18,.025,.02,.92))
+	edge(624,325,352,42,RED,1.5)
+	micro(800,352,text+"    /    %d%%"%roundi(f.hp),WHITE,16,1,true)
+
+func radio_subtitle() -> void:
+	if not bool(game.settings.get("subtitles",true)) or game.sound.subtitle_line.is_empty(): return
+	box(400,700,800,86,Color(.012,.035,.06,.88))
+	edge(400,700,800,86,Color(.47,.8,.79,.62),1.0)
+	micro(424,724,"RADIO  /  FLIGHT CONTROL",GOLD,13)
+	para(424,752,game.sound.subtitle_line,752,19,WHITE)
 
 func map_coords(pos): return Vector2(800,450)+Vector2(pos.x,pos.z).limit_length(9300)*365./9216.
 func map_screen():
@@ -4873,9 +6582,10 @@ func map_screen():
 	for point in m.markers: diamond(map_coords(point),10,GOLD)
 	for u in game.squad.units:
 		var at=map_coords(u.pos)
-		draw_circle(at,6,colors[u.team])
+		team_marker(at,u.team,team_color(u.team),6.0)
 	plane(map_coords(f.pos),16,f.heading,WHITE)
-	for i in 4: micro(80,301+i*40,["HOSTILE","FRIENDLY","UNKNOWN / GOAL","YOUR AIRCRAFT"][i],[RED,BLUE,GOLD,WHITE][i],16)
+	var legend_colors=[team_color(0),team_color(1),GOLD,WHITE]
+	for i in 4: micro(80,301+i*40,["HOSTILE","FRIENDLY","UNKNOWN / GOAL","YOUR AIRCRAFT"][i],legend_colors[i],16)
 	micro(80,797,"M   CLOSE MAP",WHITE,17)
 	if absf(f.pos.x)>9216 or absf(f.pos.z)>9216: micro(800,855,"BEYOND CHARTED AREA",GOLD,18,1)
 
@@ -4903,20 +6613,27 @@ func telemetry():
 	var rows=["FPS  %d    /    3D  %d%%"%[Engine.get_frames_per_second(),game.settings.scale*100],"CAPTURE TO PHYSICS   "+latency,"TRACKER   "+r.status.to_upper(),"ROLL %+0.2f   PITCH %+0.2f   YAW %+0.2f"%[p.get("roll",0),p.get("pitch",0),p.get("yaw",0)],"THROTTLE %+.2f  /  SEQ %d"%[p.get("throttle",0),p.get("seq",0)],"AOA %.1f DEG  /  ENGINE %d%%"%[rad_to_deg(f.aoa),f.engine*100]]
 	for i in rows.size(): micro(54,187+i*29,rows[i],CYAN if i<2 else WHITE,16)
 
-func cockpit():
-	for sign_x in [-1,1]:
-		var x=800+sign_x*800
-		draw_colored_polygon([Vector2(x,174),Vector2(x-sign_x*32,221),Vector2(x-sign_x*249,806),Vector2(x,888)],DARK)
-	draw_arc(Vector2(800,1050),1010,PI*1.19,PI*1.81,88,Color(.035,.056,.084,.91),24,true)
-	draw_colored_polygon([Vector2(0,830),Vector2(490,786),Vector2(597,701),Vector2(1003,701),Vector2(1110,786),Vector2(1600,830),Vector2(1600,900),Vector2(0,900)],Color("0c151f"))
-	for i in 2:
-		var p=Vector2(551+498*i,823)
-		draw_circle(p,62,Color("1e3344"))
-		draw_circle(p,55,Color("06121d"))
-		draw_arc(p,47,2.43,7.04,44,LINE,5,true)
-		draw_arc(p,47,2.43,2.43+4.61*[f.throttle,f.fuel][i],44,CYAN,5,true)
-		micro(p.x,p.y+6,["PWR","FUEL"][i],WHITE,16,1)
-	micro(800,838,"NORTHSTAR    /    "+game.pilot.data.selected.to_upper(),CYAN,16,1)
+func adjust_tuning(direction):
+	match tuning_cursor:
+		0: f.cfg.roll_rate=clampf(f.cfg.roll_rate+direction*.1,.8,3.5)
+		1: f.cfg.pitch_rate=clampf(f.cfg.pitch_rate+direction*.02,.2,.8)
+		2: f.cfg.yaw_rate=clampf(f.cfg.yaw_rate+direction*.02,.2,.8)
+		3: f.cfg.stall_speed=clampf(f.cfg.stall_speed+direction,48,80)
+		4: f.cfg.g_limits[f.level]=clampf(f.cfg.g_limits[f.level]+direction*.25,4,12)
+
+func tuning_panel():
+	var labels=["ROLL RATE","PITCH RATE","YAW RATE","STALL SPEED","%s G LIMIT"%[ ["ARCADE","NORMAL","REALISTIC"][f.level] ]]
+	var values=["%.2f rad/s"%f.cfg.roll_rate,"%.2f rad/s"%f.cfg.pitch_rate,"%.2f rad/s"%f.cfg.yaw_rate,"%.0f m/s"%f.cfg.stall_speed,"%.2f g"%f.cfg.g_limits[f.level]]
+	box(1117,149,445,290,Color(.012,.033,.052,.94))
+	edge(1117,149,445,290,GOLD,1.5)
+	micro(1140,179,"DEBUG TUNING  /  F4 CLOSE",GOLD,16)
+	for i in labels.size():
+		var y=220+i*39
+		var selected=i==tuning_cursor
+		if selected: box(1130,y-23,417,32,Color(.12,.22,.27,.9))
+		micro(1144,y,labels[i],WHITE if selected else DIM,15)
+		micro(1520,y,values[i],CYAN if selected else WHITE,15,2)
+	micro(1140,421,"UP / DOWN SELECT     LEFT / RIGHT ADJUST",DIM,12)
 ````
 
 ### Skybreak/game/ui/hud.gd.uid
@@ -5011,33 +6728,66 @@ var slide_rect=Rect2()
 var section=0
 var focus_was_mouse=false
 var hover=Vector2(-1,-1)
+var binding_target=""
 var s
-const OPTIONS={"quality":["Low","Medium","High","Ultra"],"time":["Dawn","Noon","Sunset","Night","Cycle"],"weather":["Clear","Overcast","Rain","Fog","Storm"],"difficulty":["Arcade","Normal","Realistic"],"fps":[30,45,60,75,90,120,144]}
-const SLIDERS={"roll":[.25,2.],"pitch":[.25,2.],"yaw":[.25,2.],"scale":[.5,1.],"master":[0.,1.],"music":[0.,1.],"sfx":[0.,1.]}
-const FIELDS=[[["Quality","quality"],["Render scale","scale"],["Frame cap","fps"],["Time of day","time"],["Weather","weather"],["Sun shadows","shadows"],["Ambient occlusion","ssao"],["Bloom","bloom"],["Motion blur","blur"],["Tone mapping","tonemap"],["Lens flare","lens"],["Film grain","grain"],["Camera shake","shake"]],[["Flight model","difficulty"],["Gesture input","gestures"],["Camera preview","preview"],["Roll sensitivity","roll"],["Pitch sensitivity","pitch"],["Yaw sensitivity","yaw"]],[["Master","master"],["Music","music"],["Flight + radio","sfx"]]]
+var startup_splash_pending=true
+var launch_pending=false
+var splash_elapsed=0.0
+var control_screens=preload("res://ui/control_screens.gd").new()
+const OPTIONS={"quality":["Low","Medium","High","Ultra"],"upscaler":["Bilinear","FSR 1","FSR 2"],"antialiasing":["Off","FXAA","SMAA"],"time":["Dawn","Noon","Sunset","Night","Cycle"],"weather":["Clear","Overcast","Rain","Fog","Storm"],"difficulty":["Arcade","Normal","Realistic"],"fps":[30,45,60,75,90,120,144]}
+const SLIDERS={"roll":[.25,2.],"pitch":[.25,2.],"yaw":[.25,2.],"scale":[.5,1.],"dead_zone":[0.,.4],"response_curve":[.5,2.],"camera_fov":[55.,78.],"shake_strength":[0.,1.],"master":[0.,1.],"music":[0.,1.],"sfx":[0.,1.],"ui_scale":[.8,1.3]}
+const CONTROL_FIELDS=[["Mouse aim","mouse_aim"],["Invert pitch","pitch_invert"],["Controller dead zone","dead_zone"],["Response curve","response_curve"],["Camera FOV","camera_fov"],["Shake strength","shake_strength"],["VSync","vsync"]]
+const KEY_AXIS_SLOTS=["pitch_negative","pitch_positive","roll_negative","roll_positive","yaw_negative","yaw_positive","throttle_negative","throttle_positive"]
+const KEY_AXIS_LABELS=["Pitch down","Pitch up","Roll left","Roll right","Yaw left","Yaw right","Throttle down","Throttle up"]
+const AXIS_SLOTS=["pitch","roll","yaw","throttle"]
+const AXIS_LABELS=["Pitch axis","Roll axis","Yaw axis","Throttle axis"]
+const ACTION_SLOTS=["gun","missile","lock","flare","boost","gear","prev","next"]
+const ACTION_LABELS={"gun":"Fire guns","missile":"Launch missile","lock":"Lock target","flare":"Release flares","boost":"Boost","gear":"Landing gear","prev":"Previous weapon","next":"Next weapon"}
+const SYSTEM_SLOTS=["pause","camera","map","board","calibrate","preview","fullscreen","bomb","help"]
+const SYSTEM_LABELS={"pause":"Pause flight","camera":"Change view","map":"Toggle map","board":"Mission board","calibrate":"Calibrate hand input","preview":"Camera preview","fullscreen":"Fullscreen","bomb":"Drop bomb","help":"Controls help"}
+const FIELDS=[[["Quality","quality"],["3D upscaler","upscaler"],["Anti-aliasing","antialiasing"],["Render scale","scale"],["Frame cap","fps"],["Time of day","time"],["Weather","weather"],["Sun shadows","shadows"],["Ambient occlusion","ssao"],["Bloom","bloom"],["Motion blur","blur"],["Tone mapping","tonemap"],["Lens flare","lens"],["Film grain","grain"],["Camera shake","shake"]],[["Flight model","difficulty"],["Gesture input","gestures"],["Camera preview","preview"],["Roll sensitivity","roll"],["Pitch sensitivity","pitch"],["Yaw sensitivity","yaw"]],[["Master","master"],["Music","music"],["Flight + radio","sfx"]]]
 
 func setup(g):
 	super.setup(g)
 	s=g.settings
+	control_screens.setup(self)
+	add_child(control_screens)
+
+func _process(delta):
+	if page=="splash":
+		splash_elapsed+=delta
+		if splash_elapsed>=1.15:
+			show_page("home")
 
 func show_page(p,remember=false):
+	if p=="home" and startup_splash_pending and not game.testing:
+		p="splash"
+		startup_splash_pending=false
+		splash_elapsed=0.0
+	if p!="loading": launch_pending=false
 	if remember: history.append([page,cursor])
 	else: history.clear()
 	page=p
+	binding_target=""
 	cursor=0
+	if p=="bindings_gamepad": cursor=1
+	elif p=="bindings_system": cursor=2
 	elapsed=0.
 	sliding=""
 	items.clear()
 	focus_was_mouse=false
 	queue_redraw()
+	control_screens.sync()
 
 func back():
+	if page=="loading": launch_pending=false
 	if history:
 		var last=history.pop_back()
 		page=last[0]
 		cursor=last[1]
 		items.clear()
 		elapsed=0.
+		control_screens.sync()
 	elif game.state=="pause": game.resume_game()
 	elif game.state=="result": game.home()
 	elif page=="home": show_page("quit",true)
@@ -5058,14 +6808,19 @@ func change(k,direction=1):
 		else: s[k]=values[n] if k=="fps" else n
 	else: s[k]=not s[k]
 	game.graphics.apply()
+	if k=="vsync": game.apply_sync_settings()
 	game.save_settings()
 
 func activate(key,direction=1):
 	game.sound.play_event("click")
+	if key.begins_with("bind/"):
+		binding_target=key.substr(5)
+		queue_redraw()
+		return
 	var value=key.get_slice("/",1)
 	match key.get_slice("/",0):
 		"brief": choice=int(value); show_page("briefing",true)
-		"fly": game.start(choice)
+		"fly": launch_sortie()
 		"next": choice=game.mission.id+1; show_page("briefing",true)
 		"again": game.start(game.mission.id)
 		"resume": game.resume_game()
@@ -5081,7 +6836,104 @@ func activate(key,direction=1):
 		"set": change(value,direction)
 		"section": section=int(value); cursor=section; items.clear()
 		"calibrate": game.calibrate()
+		"bindings": show_page("bindings",true)
+		"bindings_keyboard": show_page("bindings_keyboard",true)
+		"bindings_gamepad": show_page("bindings_gamepad",true)
+		"bindings_system": show_page("bindings_system",true)
+		"reset_keyboard": reset_bindings("key")
+		"reset_gamepad": reset_bindings("pad")
+		"reset_system": reset_bindings("system")
 		_: show_page(key,true)
+	control_screens.rebuild()
+
+func launch_sortie():
+	if launch_pending: return
+	launch_pending=true
+	show_page("loading",true)
+	await get_tree().create_timer(0.35).timeout
+	if launch_pending and page=="loading":
+		launch_pending=false
+		game.start(choice)
+
+func reset_bindings(device):
+	var defaults=game.input.DEFAULT_BINDINGS
+	var groups=["keyboard_axes","keyboard_actions"] if device=="key" else (["pad_axes","pad_actions"] if device=="pad" else ["system_keys","system_pad"])
+	for group in groups: s.bindings[group]=defaults[group].duplicate(true)
+	game.save_settings()
+	var device_name="Keyboard" if device=="key" else ("Gamepad" if device=="pad" else "System")
+	game.notify("%s bindings restored"%device_name)
+	queue_redraw()
+
+func binding_label(target):
+	var parts=target.split("/")
+	if parts.size()!=2: return "BIND"
+	var device=parts[0]
+	var slot=parts[1]
+	if device=="syskey":
+		var code=int(s.bindings.system_keys[slot])
+		return OS.get_keycode_string(code) if code>0 else "Unbound"
+	if device=="syspad":
+		var button_id=int(s.bindings.system_pad[slot])
+		return pad_button_name(button_id) if button_id>=0 else "Unbound"
+	if device=="key":
+		if slot in ACTION_SLOTS: return OS.get_keycode_string(int(s.bindings.keyboard_actions[slot]))
+		var axis=slot.get_slice("_",0)
+		var index=1 if slot.ends_with("positive") else 0
+		return OS.get_keycode_string(int(s.bindings.keyboard_axes[axis][index]))
+	if slot in ACTION_SLOTS: return pad_button_name(int(s.bindings.pad_actions[slot]))
+	var axis_binding=s.bindings.pad_axes[slot]
+	if typeof(axis_binding)==TYPE_DICTIONARY: return "LT / RT"
+	return pad_axis_name(int(axis_binding[0]))+(" +" if float(axis_binding[1])>0 else " -")
+
+func pad_button_name(index):
+	var names={0:"A",1:"B",2:"X",3:"Y",4:"Back",5:"Guide",6:"Start",7:"L stick",8:"R stick",9:"LB",10:"RB",11:"D-pad Up",12:"D-pad Down",13:"D-pad Left",14:"D-pad Right",15:"Misc",16:"Paddle 1",17:"Paddle 2",18:"Paddle 3",19:"Paddle 4",20:"Touchpad"}
+	return names.get(index,"Button %d"%index)
+
+func pad_axis_name(index):
+	var names={0:"Left X",1:"Left Y",2:"Right X",3:"Right Y",4:"LT",5:"RT",6:"Axis 6",7:"Axis 7",8:"Axis 8",9:"Axis 9"}
+	return names.get(index,"Axis %d"%index)
+
+func capture_binding(event):
+	# Consume capture input before rebuilding or forwarding it to focused Controls.
+	# Otherwise Enter/A can activate the newly focused control after a capture.
+	get_viewport().set_input_as_handled()
+	if event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_BACK:
+		# The dedicated Back button cancels capture while face buttons remain bindable.
+		binding_target=""
+		queue_redraw()
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		binding_target=""
+		queue_redraw()
+		return
+	var parts=binding_target.split("/")
+	if parts.size()!=2: binding_target=""; return
+	var device=parts[0]
+	var slot=parts[1]
+	if device in ["key","syskey"] and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_ESCAPE: binding_target=""; queue_redraw(); return
+		var code=int(event.physical_keycode if event.physical_keycode else event.keycode)
+		if code<=0: return
+		if device=="syskey": s.bindings.system_keys[slot]=code
+		elif slot in ACTION_SLOTS: s.bindings.keyboard_actions[slot]=code
+		else:
+			var axis=slot.get_slice("_",0)
+			var index=1 if slot.ends_with("positive") else 0
+			s.bindings.keyboard_axes[axis][index]=code
+		binding_target=""
+		game.save_settings()
+		queue_redraw()
+	elif device in ["pad","syspad"] and event is InputEventJoypadButton and event.pressed and (slot in ACTION_SLOTS or device=="syspad"):
+		if device=="syspad": s.bindings.system_pad[slot]=event.button_index
+		else: s.bindings.pad_actions[slot]=event.button_index
+		binding_target=""
+		game.save_settings()
+		queue_redraw()
+	elif device=="pad" and event is InputEventJoypadMotion and absf(event.axis_value)>=0.65 and slot in AXIS_SLOTS:
+		s.bindings.pad_axes[slot]=[event.axis,signf(event.axis_value)]
+		binding_target=""
+		game.save_settings()
+		queue_redraw()
 
 func adjust_slide(x):
 	var ratio=clampf((x-slide_rect.position.x)/slide_rect.size.x,0,1)
@@ -5090,6 +6942,20 @@ func adjust_slide(x):
 
 func handle(e):
 	if not page: return
+	if page=="splash":
+		if (e is InputEventKey or e is InputEventJoypadButton) and e.pressed:
+			show_page("home")
+			get_viewport().set_input_as_handled()
+		elif e is InputEventMouseButton and e.pressed:
+			show_page("home")
+			get_viewport().set_input_as_handled()
+		return
+	if binding_target:
+		var previous_target=binding_target
+		capture_binding(e)
+		if previous_target and not binding_target:
+			control_screens.rebuild()
+		return
 	if e is InputEventMouse:
 		hover=e.position
 		if e is InputEventMouseMotion and sliding:
@@ -5144,6 +7010,7 @@ func button(x,y,w,h,txt,key,primary=false,tag=""):
 func _draw():
 	items.clear()
 	if not page: return
+	if control_screens.owns_page(page): return
 	elapsed+=get_process_delta_time()
 	var compact=page in ["home","campaign","briefing","hangar"]
 	if compact:
@@ -5199,6 +7066,10 @@ func _draw():
 		"pause","quit","result": modal()
 		"help": guide()
 		"settings": settings_view()
+		"bindings": bindings_hub()
+		"bindings_keyboard": bindings_view("key")
+		"bindings_gamepad": bindings_view("pad")
+		"bindings_system": bindings_system_view()
 	draw_set_transform(Vector2.ZERO)
 	line(Vector2(85,823),Vector2(1516,823),LINE)
 	var status=game.input.status
@@ -5264,10 +7135,11 @@ func settings_view():
 	for i in 3:
 		button(518+i*247,127,232,61,["Graphics","Controls","Audio"][i],"section/"+str(i),i==section,"ON" if i==section else "")
 	micro(86,254,"SELECT TO CYCLE    /    DRAG TO ADJUST    /    LEFT OR RIGHT ARROW TO FINE-TUNE",DIM,15)
-	for i in FIELDS[section].size():
-		var field=FIELDS[section][i]
-		var x=85+int(i/7)*735
-		var y=280+(i%7)*63
+	var fields=FIELDS[section] if section!=1 else FIELDS[1]+CONTROL_FIELDS
+	for i in fields.size():
+		var field=fields[i]
+		var x=85+int(i/8)*735
+		var y=280+(i%8)*56
 		var k=field[1]
 		var slide=Rect2(x+304,y+20,251,12) if k in SLIDERS else Rect2()
 		var hot=region(Rect2(x,y,695,55),"set/"+k,slide)
@@ -5279,23 +7151,81 @@ func settings_view():
 			var v=inverse_lerp(SLIDERS[k][0],SLIDERS[k][1],s[k])
 			bar(slide.position.x,y+25,251,4,v,GOLD)
 			draw_circle(Vector2(slide.position.x+251*v,y+27),8,WHITE)
-			txt="%d%%"%roundi(s[k]*100)
+			if k in ["dead_zone","shake_strength"]: txt="%d%%"%roundi(s[k]*100)
+			elif k=="camera_fov": txt="%d°"%roundi(s[k])
+			else: txt="%.2f"%s[k]
 		elif k in OPTIONS: txt=str(int(s[k])) if k=="fps" else OPTIONS[k][int(s[k])]
 		else: txt="On" if s[k] else "Off"
 		micro(x+668,y+35,txt.to_upper(),GOLD if hot else CYAN,19,2)
 	if section==1:
-		micro(860,320,"CAMERA    /    "+game.input.status.to_upper(),GOLD,18)
-		para(860,386,"Hold one relaxed hand steady for three seconds. Keep the palm facing the camera. Keyboard inputs always take priority on the axes you move.",520,23)
-		bar(860,531,495,7,game.input.packet.get("cal",0),CYAN)
-		button(860,572,375,59,"Recalibrate","calibrate",false,"J")
+		micro(860,658,"TRACKER  /  "+game.input.status.to_upper(),GOLD,16)
+		button(820,674,355,59,"Configure bindings","bindings",true)
+		button(1190,674,325,59,"Recalibrate","calibrate",false,"J")
 	button(85,746,218,56,"Back","back")
+
+func bindings_hub():
+	title(83,185,"INPUT BINDINGS",76)
+	micro(86,254,"CHOOSE A DEVICE TO CONFIGURE",DIM,16)
+	button(85,316,560,76,"Keyboard controls","bindings_keyboard",true)
+	button(85,412,560,76,"Gamepad controls","bindings_gamepad")
+	para(85,544,"Select a binding, then press a key or move the desired controller control. Escape cancels capture.",650,24)
+	button(85,746,218,56,"Back","back")
+
+func bindings_view(device):
+	title(83,185,"%s BINDINGS"%["KEYBOARD" if device=="key" else "GAMEPAD"],76)
+	button(85,220,210,50,"Keyboard","bindings_keyboard",device=="key")
+	button(307,220,210,50,"Gamepad","bindings_gamepad",device=="pad")
+	button(529,220,245,50,"System shortcuts","bindings_system")
+	micro(86,291,"FLIGHT AXES",GOLD,16)
+	micro(840,291,"COMBAT ACTIONS",GOLD,16)
+	if device=="key":
+		for i in KEY_AXIS_SLOTS.size():
+			var slot=KEY_AXIS_SLOTS[i]
+			button(85,309+i*51,675,43,KEY_AXIS_LABELS[i],"bind/key/"+slot,false,binding_label("key/"+slot))
+	else:
+		for i in AXIS_SLOTS.size():
+			var slot=AXIS_SLOTS[i]
+			button(85,309+i*94,675,60,AXIS_LABELS[i],"bind/pad/"+slot,false,binding_label("pad/"+slot))
+	for i in ACTION_SLOTS.size():
+		var slot=ACTION_SLOTS[i]
+		button(840,309+i*51,675,43,ACTION_LABELS[slot],"bind/%s/%s"%[device,slot],false,binding_label(device+"/"+slot))
+	if binding_target:
+		var mode="Press a key" if binding_target.begins_with("key/") else "Press a button or move an axis"
+		box(524,731,550,45,Color(.03,.12,.18,.95))
+		label(799,761,mode+"  /  Esc cancels",20,GOLD,BODY,1)
+	else:
+		button(840,746,295,56,"Restore defaults","reset_%s"%["keyboard" if device=="key" else "gamepad"])
+		button(85,746,218,56,"Back","back")
+
+func bindings_system_view():
+	title(83,185,"SYSTEM SHORTCUTS",76)
+	button(85,220,210,50,"Keyboard","bindings_keyboard")
+	button(307,220,210,50,"Gamepad","bindings_gamepad")
+	button(529,220,245,50,"System shortcuts","bindings_system",true)
+	micro(105,289,"ACTION",GOLD,16)
+	micro(458,289,"KEYBOARD",GOLD,16)
+	micro(990,289,"GAMEPAD",GOLD,16)
+	for i in SYSTEM_SLOTS.size():
+		var slot=SYSTEM_SLOTS[i]
+		var y=300+i*48
+		box(85,y,340,40,Color(.04,.09,.13,.86))
+		label(102,y+27,SYSTEM_LABELS[slot],19,WHITE)
+		button(445,y,510,40,binding_label("syskey/"+slot),"bind/syskey/"+slot,false,"KEY")
+		button(975,y,540,40,binding_label("syspad/"+slot),"bind/syspad/"+slot,false,"PAD")
+	if binding_target:
+		var mode="Press a key" if binding_target.begins_with("syskey/") else "Press a gamepad button"
+		box(524,746,550,45,Color(.03,.12,.18,.95))
+		label(799,776,mode+"  /  Esc cancels",20,GOLD,BODY,1)
+	else:
+		button(840,746,295,56,"Restore defaults","reset_system")
+		button(85,746,218,56,"Back","back")
 
 func guide():
 	title(80,183,"FLIGHT CONTROLS",72)
 	micro(86,234,"PRIMARY HAND",GOLD,18)
 	micro(582,234,"KEYBOARD",GOLD,18)
 	micro(974,234,"ACTION",GOLD,18)
-	var rows=[["Tilt wrist left / right","A / D","Bank left / right"],["Move down / up","W / S","Nose down / up"],["Move left / right","Q / E","Rudder left / right"],["Open palm / fist","Shift / Ctrl","Power up / brake"],["Pinch / peace sign","Space / F","Fire guns / launch when locked"],["Thumbs up / push forward","G / B","Landing gear / boost"],["Second hand fist / palm","R / C","Select target / flares"],["Second hand swipe","[  /  ]","Change pinch weapon"],["Camera controls","J / I","Recalibrate / show preview"],["Flight views","V / M / Tab","Change camera / map / mission"],["System","Esc or P / F3","Pause / telemetry"],["Bombing run","H","Drop over gold objective"]]
+	var rows=[["Tilt wrist left / right",binding_label("key/roll_negative")+" / "+binding_label("key/roll_positive"),"Bank left / right"],["Move down / up",binding_label("key/pitch_negative")+" / "+binding_label("key/pitch_positive"),"Nose down / up"],["Move left / right",binding_label("key/yaw_negative")+" / "+binding_label("key/yaw_positive"),"Rudder left / right"],["Open palm / fist",binding_label("key/throttle_positive")+" / "+binding_label("key/throttle_negative"),"Power up / brake"],["Pinch / peace sign",binding_label("key/gun")+" / "+binding_label("key/missile"),"Fire guns / launch when locked"],["Thumbs up / push forward",binding_label("key/gear")+" / "+binding_label("key/boost"),"Landing gear / boost"],["Second hand fist / palm",binding_label("key/lock")+" / "+binding_label("key/flare"),"Select target / flares"],["Second hand swipe",binding_label("key/prev")+" / "+binding_label("key/next"),"Change pinch weapon"],["Camera controls",binding_label("syskey/calibrate")+" / "+binding_label("syskey/preview"),"Recalibrate / show preview"],["Flight views",binding_label("syskey/camera")+" / "+binding_label("syskey/map")+" / "+binding_label("syskey/board"),"Change camera / map / mission"],["System","Esc or "+binding_label("syskey/pause"),"Pause / telemetry (F3)"],["Bombing run",binding_label("syskey/bomb"),"Drop over gold objective"]]
 	for i in rows.size():
 		var y=278+i*38
 		if i%2==0: box(82,y-26,1436,37,Color(.48,.7,.9,.072))
@@ -5345,28 +7275,10 @@ const DATA = [
 	"brief":"Survive increasingly large formations. Each cleared wave earns a resupply and a score bonus. The best five runs stay on your pilot record.",
 	"objective":"Clear each wave to resupply and build your score."},
 	{"name":"Flight School", "kind":"TRAINING", "time":0,
-	"brief":"Calibrate a relaxed hand, then try each command. The keyboard alternatives also count. The exercises are untimed.",
-	"objective":"Hold one hand still for 3 seconds or wait on keyboard."}
+	"brief":"Start with keyboard, then try a gamepad. To steer with the mouse, enable Mouse aim in Controls and move the cursor. Gesture tips appear only while hand input is enabled. Exercises are untimed.",
+	"objective":"Keyboard: wait 3 seconds. Gamepad: release the stick."}
 ]
-const LESSONS = [
-	"Hold one hand still for 3 seconds or wait on keyboard.",
-	"Tilt your wrist right to bank, or tap D.",
-	"Tilt your wrist left to bank back, or tap A.",
-	"Lift your hand to raise the nose, or tap S.",
-	"Lower your hand to dip the nose, or tap W.",
-	"Move your hand right to yaw, or tap E.",
-	"Move your hand left to yaw back, or tap Q.",
-	"Open all five fingers to accelerate, or hold Shift.",
-	"Make a fist to ease off the throttle, or hold Ctrl.",
-	"Push your hand toward the camera to boost, or press B.",
-	"Give a thumbs-up to move the landing gear, or press G.",
-	"Pinch thumb and index finger to fire, or hold Space.",
-	"Make a fist with your second hand to select a drone, or tap R.",
-	"Raise index and middle fingers in a V, or press F.",
-	"Open your second hand for flares, or press C.",
-	"Swipe your second hand left or right, or tap [ or ].",
-	"Rest your hands for 2 seconds to try level assist, or wait."
-]
+const LESSON_COUNT = 17
 const GATE_X = [0, 85, 155, 30, -140, -70]
 var game
 var id = 6
@@ -5387,6 +7299,7 @@ var focus = {}
 var previous = Vector3.ZERO
 var roster = []
 var cargo_departure = 0.0
+var feedback_stage = 0
 
 func setup(g):
 	game = g
@@ -5404,6 +7317,8 @@ func begin(which):
 	complete = false
 	result = ""
 	objective = DATA[id].objective
+	if id == 8: objective = lesson_text(0)
+	feedback_stage = 0
 	protected = {}
 	focus = {}
 	markers.clear()
@@ -5572,6 +7487,10 @@ func tick(dt):
 			markers[0] = focus.pos
 			if focus.hp <= 0: end(true, "Leviathan is down. The sky is clear.")
 			elif time >= limit: end(false, "Leviathan left the airspace.")
+			elif focus.hp <= focus.max_hp * 0.5 and feedback_stage == 0:
+				feedback_stage = 1
+				objective = "Leviathan is below half strength. Keep pressure on the carrier."
+				game.notify("Leviathan is breaking apart. Stay on the carrier.")
 		7:
 			if remaining == 0:
 				if arena_clock < 0:
@@ -5613,14 +7532,47 @@ func _training():
 	stage += 1
 	elapsed_step = 0.0
 	game.combat.score += 25
-	if stage >= LESSONS.size():
+	if stage >= LESSON_COUNT:
 		end(true, "All flight-school exercises completed.")
 		return
 	if stage == 12:
 		var drone = _spawn("Wasp", game.flight.pos - game.flight.basis.z * 1400, "drone")
 		drone.name = "TRAINER"
 	game.sound.play_event("click")
-	objective = LESSONS[stage]
+	objective = lesson_text(stage)
+
+func lesson_text(index: int) -> String:
+	var base := [
+		"Wait 3 sec: keyboard / release stick.",
+		"Bank right: D / left stick right.",
+		"Bank left: A / left stick left.",
+		"Nose up: S / left stick up.",
+		"Nose down: W / left stick down.",
+		"Yaw right: E / right stick right.",
+		"Yaw left: Q / right stick left.",
+		"Throttle up: Shift / RT.",
+		"Throttle down: Ctrl / LT.",
+		"Boost: B / RB.",
+		"Gear: G / LB.",
+		"Guns: Space / A.",
+		"Lock: R / X.",
+		"Missile: F / B.",
+		"Flares: C / Y.",
+		"Weapon: [ ] / D-pad.",
+		"Assist: wait 2 sec / release stick."
+	]
+	var text: String = base[clampi(index, 0, base.size() - 1)]
+	if bool(game.settings.get("gestures", false)):
+		var gesture := [
+			" Gesture: steady hand.", " Gesture: tilt wrist right.", " Gesture: tilt wrist left.",
+			" Gesture: lift hand.", " Gesture: lower hand.", " Gesture: move hand right.",
+			" Gesture: move hand left.", " Gesture: open hand.", " Gesture: make a fist.",
+			" Gesture: push hand forward.", " Gesture: thumbs-up.", " Gesture: pinch.",
+			" Gesture: second-hand fist.", " Gesture: V sign.", " Gesture: open second hand.",
+			" Gesture: swipe second hand.", " Gesture: rest both hands."
+		]
+		text += gesture[clampi(index, 0, gesture.size() - 1)]
+	return text
 
 func end(success, why):
 	if complete: return
@@ -5646,7 +7598,7 @@ func annotate():
 		7:
 			if arena_clock > 0: return "NEXT WAVE IN %ds" % ceili(arena_clock)
 			return "WAVE %02d   •   CONTACTS %d" % [wave, hostile_count()]
-		8: return "EXERCISE %02d / %02d" % [mini(stage + 1, LESSONS.size()), LESSONS.size()]
+		8: return "EXERCISE %02d / %02d" % [mini(stage + 1, LESSON_COUNT), LESSON_COUNT]
 	return "FLIGHT TIME %02d:%02d" % [int(time / 60), int(time) % 60]
 ````
 
@@ -5661,6 +7613,8 @@ uid://d24x6f78led2f
 ````gdscript
 extends RefCounted
 
+const SAVE_VERSION = 2
+const SAVE_STORE = preload("res://core/save_store.gd")
 const HANGAR = ["Kestrel","Wasp","Vector","Talon"]
 const COSTS = [0,350,750,1200]
 const STATS = [[1.0,1.0,1.0],[0.97,1.25,0.94],[1.18,1.08,1.0],[1.12,1.02,1.34]]
@@ -5670,9 +7624,9 @@ var path = "user://pilot.json"
 var payout = [0,0]
 
 func load_profile():
-	if not FileAccess.file_exists(path): return
-	var v = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if typeof(v)!=TYPE_DICTIONARY: return
+	var result = SAVE_STORE.read_json(path,SAVE_VERSION)
+	if not result.found: return
+	var v = result.data
 	for key in ["xp","credits"]:
 		if typeof(v.get(key)) in [TYPE_INT,TYPE_FLOAT]: data[key] = maxi(0,int(v[key]))
 	if typeof(v.get("owned"))==TYPE_ARRAY:
@@ -5688,11 +7642,7 @@ func load_profile():
 				if typeof(x) in [TYPE_INT,TYPE_FLOAT]: data[key].append(int(x))
 
 func save():
-	var file = FileAccess.open(path+".tmp",FileAccess.WRITE)
-	if not file: return false
-	file.store_string(JSON.stringify(data,"  "))
-	file.close()
-	return DirAccess.rename_absolute(path+".tmp",path)==OK
+	return SAVE_STORE.write_json(path,data,SAVE_VERSION)
 
 func rank_name(): return RANKS[mini(6,int(data.xp/500))]
 func level_of(key): return int(data.upgrades.get(key,0))
@@ -5870,6 +7820,14 @@ func run():
 	begin(5)
 	mission.focus.hp = 0
 	completed(true)
+	begin(5)
+	mission.focus.hp = mission.focus.max_hp * 0.4
+	mission.tick(0.1)
+	check("below half strength" in mission.objective, "carrier damage feedback")
+	mission.tick(0.1)
+	check(mission.feedback_stage == 1, "carrier damage feedback is one-shot")
+	mission.focus.hp = 0
+	completed(true)
 	begin(6)
 	mission.tick(2000)
 	check(state == "playing" and squad.units.is_empty(), "free flight stays clear")
@@ -5881,7 +7839,24 @@ func run():
 	var saved_score = score
 	mission.tick(tuning.mission.arena_break)
 	check(mission.wave == 2 and mission.hostile_count() == 3 and score == saved_score, "second wave")
+	settings.gestures = false
 	begin(8)
+	check("Mouse aim" in mission.info().brief, "mouse flight guidance")
+	check("GESTURE" not in mission.objective.to_upper() and "KEYBOARD" in mission.objective.to_upper(), "keyboard-first training copy")
+	var hidden_gestures = true
+	for lesson_index in mission.LESSON_COUNT:
+		var lesson_text: String = mission.lesson_text(lesson_index)
+		hidden_gestures = hidden_gestures and "GESTURE" not in lesson_text.to_upper() and lesson_text.length() <= 70
+	check(hidden_gestures, "all disabled-gesture lessons remain concise")
+	settings.gestures = true
+	begin(8)
+	check("GESTURE" in mission.objective.to_upper(), "gesture training copy when enabled")
+	var enabled_gestures = true
+	for lesson_index in mission.LESSON_COUNT:
+		var lesson_text: String = mission.lesson_text(lesson_index)
+		enabled_gestures = enabled_gestures and "GESTURE" in lesson_text.to_upper() and lesson_text.length() <= 70
+	check(enabled_gestures, "all enabled-gesture lessons remain concise")
+	settings.gestures = false
 	mission.tick(3.1)
 	check(mission.stage == 1, "keyboard start")
 	for cmd in [{"roll":1}, {"roll":-1}, {"pitch":1}, {"pitch":-1}, {"yaw":1}, {"yaw":-1},
@@ -5914,15 +7889,28 @@ func check(ok,label):
 func _initialize():
 	var p=preload("res://core/profile.gd").new()
 	p.path="user://profile_test.json"
+	for suffix in ["",".bak",".tmp"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p.path+suffix))
 	p.data.credits=5000
 	check(p.buy("Vector"),"buy aircraft")
 	check(p.data.selected=="Vector" and p.data.credits==4250,"aircraft purchase")
 	check(p.buy("speed") and p.level_of("speed")==1,"speed upgrade")
 	check(p.data.credits==4125,"upgrade charge")
+	check(p.save(),"versioned checkpoint")
 	var q=preload("res://core/profile.gd").new()
 	q.path=p.path
 	q.load_profile()
 	check(q.data.selected=="Vector" and q.data.upgrades.speed==1,"reload")
+	var persisted=JSON.parse_string(FileAccess.get_file_as_string(p.path))
+	check(persisted.get("_schema_version")==2,"versioned profile")
+	check(FileAccess.file_exists(p.path+".bak"),"profile backup")
+	var primary=FileAccess.open(p.path,FileAccess.WRITE)
+	primary.store_string("{ damaged profile")
+	primary.close()
+	var recovered=preload("res://core/profile.gd").new()
+	recovered.path=p.path
+	recovered.load_profile()
+	check(recovered.data.selected=="Vector" and recovered.data.upgrades.speed==1,"backup recovery")
 	var xp=q.data.xp
 	q.reward(true,0,400)
 	check(q.data.xp>xp and 0 in q.data.cleared,"mission award")
@@ -5941,7 +7929,8 @@ func _initialize():
 	r.load_profile()
 	check(r.data.scores==[101,99,98,40,12],"top five arena scores on disk")
 	print("Pilot profile checks complete, failures = ",failures)
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(p.path))
+	for suffix in ["",".bak",".tmp"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(p.path+suffix))
 	quit(failures)
 ````
 
@@ -6552,6 +8541,8 @@ var voice = ""
 var speech_timer = 0.0
 var chatter_timer = 0.0
 var chatter_index = 0
+var subtitle_line = ""
+var subtitle_timer = 0.0
 var started = false
 var state_before = ""
 var was_locked = false
@@ -6609,6 +8600,8 @@ func reset_music():
 	chatter_timer = 1.0
 	started = false
 	was_locked = false
+	subtitle_line = ""
+	subtitle_timer = 0.0
 	for key in cooldown: cooldown[key] = 0.0
 	set_volume()
 
@@ -6623,6 +8616,12 @@ func play_event(key):
 			started = true
 		else:
 			chatter_index += 1
+		if bool(game.settings.get("subtitles", true)):
+			subtitle_line = line
+			subtitle_timer = 5.8
+		else:
+			subtitle_line = ""
+			subtitle_timer = 0.0
 		if fx_gain() > 0.01 and voice != "" and not DisplayServer.tts_is_speaking():
 			speech_timer = 3.5
 			DisplayServer.tts_speak(line, voice, roundi(56 * fx_gain()), 0.93, 1.13)
@@ -6634,6 +8633,12 @@ func play_event(key):
 
 func tick(dt):
 	var active = game.state == "playing"
+	if not active or not bool(game.settings.get("subtitles", true)):
+		subtitle_line = ""
+		subtitle_timer = 0.0
+	else:
+		subtitle_timer = maxf(0.0, subtitle_timer - dt)
+		if subtitle_timer <= 0.0: subtitle_line = ""
 	var f = game.flight
 	var fx = fx_gain()
 	var music = clampf(game.settings.master, 0, 1) * clampf(game.settings.music, 0, 1)
@@ -6930,6 +8935,9 @@ func apply():
 	var s=game.settings
 	var view=game.get_viewport()
 	view.scaling_3d_scale=clampf(s.scale,0.45,1)
+	view.scaling_3d_mode=[Viewport.SCALING_3D_MODE_BILINEAR,Viewport.SCALING_3D_MODE_FSR,Viewport.SCALING_3D_MODE_FSR2][clampi(int(s.upscaler),0,2)]
+	view.fsr_sharpness=0.16
+	view.screen_space_aa=[Viewport.SCREEN_SPACE_AA_DISABLED,Viewport.SCREEN_SPACE_AA_FXAA,Viewport.SCREEN_SPACE_AA_SMAA][clampi(int(s.antialiasing),0,2)]
 	view.use_occlusion_culling=true
 	Engine.max_fps=int(s.fps)
 	game.world.configure(s)
@@ -6954,11 +8962,31 @@ func tick(_dt):
 		var uv=cam.unproject_position(cam.global_position+u*10000.)/game.get_viewport().get_visible_rect().size
 		mat.set_shader_parameter("sun",uv)
 		flare=clampf((.67-uv.distance_to(Vector2(.5,.5)))*2.,0.,1.)*game.world.sun.light_energy*.19
-	mat.set_shader_parameter("flare",flare)
+	mat.set_shader_parameter("flare",0.0 if game.settings.get("reduce_flashing",false) else flare)
 	mat.set_shader_parameter("rush",rush)
-	mat.set_shader_parameter("stress",clampf((f.g-4.)*.135,0,.74) if on else 0.)
-	mat.set_shader_parameter("redout",clampf((-f.g-1.)*.16+game.combat.hurt*.58,0,.88) if on else 0.)
+	var flash_limit=0.32 if game.settings.get("reduce_flashing",false) else 0.74
+	mat.set_shader_parameter("stress",clampf((f.g-4.)*.135,0,flash_limit) if on else 0.)
+	mat.set_shader_parameter("redout",clampf((-f.g-1.)*.16+game.combat.hurt*.58,0,flash_limit) if on else 0.)
 	mat.set_shader_parameter("blur",(rush*.9+absf(f.rates.y)*.23) if on and game.settings.blur else 0.)
+	var heat_uv=Vector2(2.,2.)
+	var heat=0.
+	if on and game.camera_mode==0 and is_instance_valid(game.player) and game.player.visible:
+		var exhausts=game.player.get_meta("exhausts",PackedVector3Array())
+		var size=game.get_viewport().get_visible_rect().size
+		var center=Vector2.ZERO
+		var count=0
+		for exhaust in exhausts:
+			var point=game.player.global_transform*exhaust
+			if game.camera.is_position_behind(point): continue
+			center+=game.camera.unproject_position(point)
+			count+=1
+		if count>0 and size.x>0. and size.y>0:
+			heat_uv=(center/float(count))/size
+			heat=clampf(pow(float(f.throttle),3.)*.22+float(f.boost)*.48,0.,.68)
+	mat.set_shader_parameter("heat_uv",heat_uv)
+	mat.set_shader_parameter("heat",heat)
+	var canopy_rain=game.state=="playing" and game.camera_mode==1 and game.settings.weather in [2,4]
+	mat.set_shader_parameter("canopy_rain",.72 if canopy_rain else 0.)
 ````
 
 ### Skybreak/game/core/graphics.gd.uid
@@ -6980,11 +9008,19 @@ uniform float flare;
 uniform float stress;
 uniform float redout;
 uniform float rush;
+uniform vec2 heat_uv;
+uniform float heat;
+uniform float canopy_rain;
 float hash(vec2 p){ return fract(52.982*fract(dot(p,vec2(0.06711,0.005837)))); }
 void fragment(){
  vec2 q=SCREEN_UV-.5;
  float r=length(q);
- vec3 c=texture(scene,SCREEN_UV).rgb;
+ vec2 uv=SCREEN_UV;
+ float heat_radius=length((SCREEN_UV-heat_uv)*vec2(1.77,1.));
+ float heat_mask=heat*exp(-heat_radius*17.);
+ uv.x+=sin((SCREEN_UV.y+TIME*.075)*82.)*heat_mask*.0016;
+ uv.y+=cos((SCREEN_UV.x-TIME*.062)*57.)*heat_mask*.0011;
+ vec3 c=texture(scene,clamp(uv,vec2(0.),vec2(1.))).rgb;
  if(blur>.001){
   for(int i=1;i<=4;i++){ c+=texture(scene,SCREEN_UV-q*float(i)*.012*blur*r).rgb; }
   c*=.2;
@@ -7000,6 +9036,19 @@ void fragment(){
   c+=rush*step(.951,streak)*smoothstep(.3,.72,r)*.65;
  }
  c+=vec3((hash(FRAGCOORD.xy+fract(TIME*5.)*132.)-.5)*grain);
+ if(canopy_rain>.001){
+  vec2 grid=SCREEN_UV*vec2(75.,44.);
+  vec2 id=floor(grid);
+  vec2 cell=fract(grid);
+  float seed=hash(id);
+  float track=step(.77,seed);
+  float fall=fract(TIME*(.14+seed*.1)+seed*8.);
+  float x=fract(seed*19.13+sin(TIME*.31+seed*22.)*.018);
+  float streak=(1.-smoothstep(.006,.026,abs(cell.x-x)))*step(cell.y,fall)*step(fall-.15,cell.y);
+  float rim=(1.-smoothstep(.2,.7,SCREEN_UV.y))*smoothstep(.02,.12,SCREEN_UV.y);
+  float drop=streak*track*rim*canopy_rain*.19;
+  c=mix(c,c+vec3(.21,.29,.35),drop);
+ }
  c*=1.-smoothstep(.19,.76,r)*.17;
  float edge=smoothstep(.12,.59,r);
  c=mix(c,vec3(.22,.006,.002),edge*redout);
@@ -7058,6 +9107,68 @@ start "Skybreak" "build\Skybreak.exe"
 if errorlevel 1 pause
 ````
 
+### Skybreak/game/core/save_store.gd
+
+````gdscript
+extends RefCounted
+
+## Reads JSON save files with a previous-good-copy fallback and writes a
+## versioned temporary file before replacing the primary.
+static func read_json(path: String, current_version: int) -> Dictionary:
+	for candidate in [path, path+".bak"]:
+		if not FileAccess.file_exists(candidate): continue
+		var parser = JSON.new()
+		if parser.parse(FileAccess.get_file_as_string(candidate))!=OK: continue
+		var parsed = parser.data
+		if typeof(parsed)!=TYPE_DICTIONARY: continue
+		var version = parsed.get("_schema_version",1)
+		if typeof(version) not in [TYPE_INT,TYPE_FLOAT] or int(version)<1 or int(version)>current_version: continue
+		var recovered = candidate!=path
+		if recovered:
+			var absolute_path = ProjectSettings.globalize_path(path)
+			var absolute_backup = ProjectSettings.globalize_path(candidate)
+			DirAccess.remove_absolute(absolute_path)
+			if DirAccess.copy_absolute(absolute_backup,absolute_path)!=OK:
+				push_warning("Loaded backup save but could not restore primary file: "+path)
+			else:
+				print("Recovered save from backup: "+path)
+		return {"found":true,"recovered":recovered,"data":parsed}
+	return {"found":false,"recovered":false,"data":{}}
+
+static func write_json(path: String, data: Dictionary, current_version: int) -> bool:
+	var payload = data.duplicate(true)
+	payload["_schema_version"] = current_version
+	var temp_path = path+".tmp"
+	var file = FileAccess.open(temp_path,FileAccess.WRITE)
+	if file==null:
+		push_warning("Could not open temporary save file: "+temp_path)
+		return false
+	file.store_string(JSON.stringify(payload,"  "))
+	file.flush()
+	file.close()
+	var absolute_path = ProjectSettings.globalize_path(path)
+	var absolute_temp = ProjectSettings.globalize_path(temp_path)
+	var absolute_backup = ProjectSettings.globalize_path(path+".bak")
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(absolute_backup)
+		if DirAccess.copy_absolute(absolute_path,absolute_backup)!=OK:
+			DirAccess.remove_absolute(absolute_temp)
+			push_warning("Could not preserve previous save as backup: "+path)
+			return false
+		DirAccess.remove_absolute(absolute_path)
+	var result = DirAccess.rename_absolute(absolute_temp,absolute_path)
+	if result!=OK:
+		DirAccess.remove_absolute(absolute_temp)
+		push_warning("Could not replace save file: "+path)
+	return result==OK
+````
+
+### Skybreak/game/core/save_store.gd.uid
+
+````text
+uid://cme3odmoqxmli
+````
+
 ### Skybreak/game/export_presets.cfg
 
 ````ini
@@ -7099,23 +9210,24 @@ func measure():
 	g.testing=true
 	g.settings.master=0
 	root.add_child(g)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	g.start(0)
 	for quality in [2,1,0,3]:
 		g.graphics.preset(quality)
 		g.graphics.apply()
 		Engine.max_fps=0
 		g.start(0)
-		for i in 72: await process_frame
+		for i in 180: await process_frame
 		var duration=[]
 		var stamp=Time.get_ticks_usec()
 		var start=stamp
-		for i in 210:
+		for i in 300:
 			await process_frame
 			var now=Time.get_ticks_usec()
 			duration.append((now-stamp)*.001)
 			stamp=now
 		duration.sort()
-		print("Preset ",quality," scale ",g.settings.scale," viewport ",root.size," fps ",snappedf(210e6/(stamp-start),.1)," p50 ms ",duration[105]," p95 ms ",duration[199]," draw calls ",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)," tris ",Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		print("Preset ",quality," scale ",g.settings.scale," viewport ",root.size," frames 300 fps ",snappedf(300e6/(stamp-start),.1)," p50 ms ",duration[150]," p95 ms ",duration[284]," draw calls ",Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)," tris ",Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 	g.shutdown()
 ````
 
@@ -7123,6 +9235,72 @@ func measure():
 
 ````text
 uid://d2agehu1l65ae
+````
+
+### Skybreak/game/tests/input_test.gd
+
+````gdscript
+extends SceneTree
+
+var checks=0
+var failures=0
+
+func check(value,label):
+	checks+=1
+	if not value:
+		failures+=1
+		printerr("FAIL ",label)
+
+func _initialize():
+	var input=preload("res://core/input.gd").new()
+	input.settings={"dead_zone":0.2,"response_curve":2.0}
+	input.bindings=input.DEFAULT_BINDINGS.duplicate(true)
+	check(input.bindings.pad_axes.pitch==[JOY_AXIS_LEFT_Y,-1.0],"left stick up commands nose up by default")
+	check(is_equal_approx(input.shape_axis(0.1),0.0),"controller axis stays inside the dead zone")
+	check(is_equal_approx(input.shape_axis(0.6),0.25),"response curve applies after dead zone")
+	check(is_equal_approx(input.shape_axis(-0.6),-0.25),"response curve preserves negative direction")
+
+	var custom={
+		"keyboard_axes":{"pitch":[KEY_UP,KEY_DOWN]},
+		"keyboard_actions":{"gun":KEY_X},
+		"system_keys":{"pause":KEY_O},
+		"system_pad":{"camera":JOY_BUTTON_Y},
+		"pad_axes":{"roll":[JOY_AXIS_RIGHT_Y,-1.0]}
+	}
+	input.merge_bindings(custom)
+	check(input.bindings.keyboard_axes.pitch==[KEY_UP,KEY_DOWN],"keyboard flight axis rebind")
+	check(input.bindings.keyboard_actions.gun==KEY_X,"keyboard action rebind")
+	check(input.bindings.system_keys.pause==KEY_O,"system shortcut rebind")
+	check(input.bindings.system_pad.camera==JOY_BUTTON_Y,"gamepad system shortcut rebind")
+	check(input.bindings.pad_axes.roll==[JOY_AXIS_RIGHT_Y,-1.0],"signed controller axis rebind")
+
+	var key_event=InputEventKey.new()
+	key_event.pressed=true
+	key_event.physical_keycode=KEY_O
+	check(input.matches_system_action("pause",key_event),"configured keyboard shortcut matches event")
+	key_event.physical_keycode=KEY_P
+	check(not input.matches_system_action("pause",key_event),"old shortcut stops matching after rebind")
+	var pad_event=InputEventJoypadButton.new()
+	pad_event.pressed=true
+	pad_event.button_index=JOY_BUTTON_Y
+	check(input.matches_system_action("camera",pad_event),"configured gamepad shortcut matches event")
+
+	var saved=JSON.parse_string(JSON.stringify({"bindings":input.bindings})).bindings
+	var restored=preload("res://core/input.gd").new()
+	restored.settings={}
+	restored.bindings=restored.DEFAULT_BINDINGS.duplicate(true)
+	restored.merge_bindings(saved)
+	check(restored.bindings.system_keys.pause==KEY_O and restored.bindings.system_pad.camera==JOY_BUTTON_Y,"binding schema survives JSON save and reload")
+	check(restored.bindings.keyboard_axes.pitch==[KEY_UP,KEY_DOWN],"saved axis binding survives JSON reload")
+	check(restored.bindings.keyboard_actions.missile==KEY_F,"missing saved fields retain defaults")
+	print("Input checks complete, checks = ",checks,", failures = ",failures)
+	quit(failures)
+````
+
+### Skybreak/game/tests/input_test.gd.uid
+
+````text
+uid://dxuoudoshiiet
 ````
 
 ### Skybreak/game/tests/link_test.gd
@@ -7187,6 +9365,52 @@ func _physics_process(dt):
 uid://ehv6sl0rsjxb
 ````
 
+### Skybreak/game/tests/save_store_test.gd
+
+````gdscript
+extends SceneTree
+
+const SAVE_STORE = preload("res://core/save_store.gd")
+var failures = 0
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL ",label)
+
+func _initialize() -> void:
+	var path = "user://settings_recovery_test.json"
+	for suffix in ["",".bak",".tmp"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path+suffix))
+	check(SAVE_STORE.write_json(path,{"master":0.8,"subtitles":true},2),"initial settings write")
+	check(SAVE_STORE.write_json(path,{"master":0.4,"subtitles":false},2),"settings update")
+	check(FileAccess.file_exists(path+".bak"),"settings previous version backed up")
+	var damaged = FileAccess.open(path,FileAccess.WRITE)
+	damaged.store_string("{ corrupt settings")
+	damaged.close()
+	var recovered = SAVE_STORE.read_json(path,2)
+	check(recovered.found and recovered.recovered,"corrupt settings recover")
+	check(is_equal_approx(float(recovered.data.master),0.8) and recovered.data.subtitles,"backup restores previous settings")
+	check(SAVE_STORE.read_json(path,2).found,"recovered primary restored")
+	var future = FileAccess.open(path,FileAccess.WRITE)
+	future.store_string(JSON.stringify({"_schema_version":99,"master":0.1}))
+	future.close()
+	var future_recovery = SAVE_STORE.read_json(path,2)
+	check(future_recovery.found and future_recovery.recovered,"unsupported future version recovers backup")
+	var missing = SAVE_STORE.read_json("user://settings_recovery_missing.json",2)
+	check(not missing.found,"missing settings use defaults")
+	for suffix in ["",".bak",".tmp"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path+suffix))
+	print("Save recovery checks complete, failures = ",failures)
+	quit(failures)
+````
+
+### Skybreak/game/tests/save_store_test.gd.uid
+
+````text
+uid://dm0j4tvkysfkv
+````
+
 ### Skybreak/game/tests/smoke.gd
 
 ````gdscript
@@ -7214,6 +9438,12 @@ func hold(code, pressed):
 	e.pressed=pressed
 	Input.parse_input_event(e)
 	Input.flush_buffered_events()
+func joy_button(button, pressed=true):
+	var e=InputEventJoypadButton.new()
+	e.button_index=button
+	e.pressed=pressed
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.testing=true
@@ -7221,13 +9451,28 @@ func run():
 	root.add_child(g)
 	await process_frame
 	verify(g.state=="menu" and g.panel.page=="home","Menu boot")
+	var original_missile_button=int(g.settings.bindings.pad_actions.missile)
+	g.panel.activate("bind/pad/missile")
+	joy_button(JOY_BUTTON_BACK)
+	verify(g.panel.binding_target.is_empty(),"Gamepad B cancels an armed gamepad binding")
+	verify(int(g.settings.bindings.pad_actions.missile)==original_missile_button,"Cancel leaves gamepad binding unchanged")
+	var original_pause_key=int(g.settings.bindings.system_keys.pause)
+	g.panel.activate("bind/syskey/pause")
+	joy_button(JOY_BUTTON_BACK)
+	verify(g.panel.binding_target.is_empty(),"Gamepad B cancels an armed system-key binding")
+	verify(int(g.settings.bindings.system_keys.pause)==original_pause_key,"Cancel leaves system binding unchanged")
+	g.panel.activate("bind/pad/flare")
+	joy_button(JOY_BUTTON_X)
+	verify(int(g.settings.bindings.pad_actions.flare)==JOY_BUTTON_X and g.panel.binding_target.is_empty(),"Gamepad binding capture still accepts a button")
+	g.settings.bindings.pad_actions.flare=int(g.input.DEFAULT_BINDINGS.pad_actions.flare)
 	for id in 9:
 		if id<6: g.panel.activate("campaign")
 		g.panel.activate("brief/"+str(id))
 		verify(g.panel.page=="briefing" and g.panel.choice==id,"Briefing %s"%id)
 		g.panel.activate("fly")
-		await physics_frame
-		await physics_frame
+		for frame in 60:
+			await process_frame
+			if g.state=="playing": break
 		verify(g.state=="playing" and g.mission.id==id and g.elapsed>0.,"Start %s"%id)
 		verify(g.flight.pos.is_finite() and g.player.visible,"Aircraft %s"%id)
 		if id==6: verify(g.squad.units.is_empty(),"Empty free flight")
@@ -7331,6 +9576,10 @@ func run():
 	root.add_child(g)
 	g.panel.activate("brief/8")
 	g.panel.activate("fly")
+	for frame in 60:
+		await process_frame
+		if g.state=="playing": break
+	check(g.state=="playing", "Flight School launch")
 	var taps=[KEY_D,KEY_A,KEY_S,KEY_W,KEY_E,KEY_Q,KEY_SHIFT,KEY_CTRL,KEY_B,KEY_G,KEY_SPACE,KEY_R,KEY_F,KEY_C,KEY_BRACKETRIGHT]
 	var start=Time.get_ticks_msec()
 	var times=[]
@@ -7598,7 +9847,7 @@ try {
         }
         Write-Host $File (Get-Content -LiteralPath $log -Tail 1)
     }
-    foreach ($case in @('tests/flight_test.gd','tests/profile_test.gd','tests/mission_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
+    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/mission_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
         Invoke-FlightTest $case
     }
     if ($Graphics) { Invoke-FlightTest 'tests/smoke.gd' -Render }

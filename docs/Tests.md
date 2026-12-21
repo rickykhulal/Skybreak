@@ -1,6 +1,6 @@
 # Skybreak Windows validation
 
-Tested December 21, 2026 on one Windows x64 PC with an NVIDIA GeForce GTX 1650, Godot 4.8 stable Standard (6b1d9928d), Forward+ and Vulkan. The Python tracker used 64-bit CPython 3.13.1. Automated tracker tests loaded the local MediaPipe model on a dark frame. No live webcam or physical controller was used.
+Tested December 22, 2026 on one Windows x64 PC with an NVIDIA GeForce GTX 1650, Godot 4.8 stable Standard (6b1d9928d), Forward+ and Vulkan. The Python tracker used 64-bit CPython 3.13.1. Automated tracker tests loaded the local MediaPipe model on a dark frame. No live webcam or physical controller was used.
 
 [Menu screenshot](Skybreak.png) · [Flight screenshot](Flight.png) · [Tracker demonstration](TrackerDemo.png) · [Setup and controls](../README.md)
 
@@ -10,17 +10,18 @@ Tested December 21, 2026 on one Windows x64 PC with an NVIDIA GeForce GTX 1650, 
 |---|---|
 | Gesture and UDP contract | 11 Python tests passed, including model inference on a dark frame, calibration, smoothing, mapping and UDP behavior. |
 | Flight model | 42 checks passed for trim, roll and pitch directions, G limits, assist, stalls, recovery, bank retention, turn time, pitch-up, takeoff, landing and impact. |
-| Keyboard, mouse and gamepad settings | 14 input checks passed for response shaping, defaults and customized bindings, shortcut matching, JSON round-trip and partial settings recovery. Physical gamepad feel remains untested. |
-| Profile and progression | Profile checks passed for purchases, upgrades, rank, rewards, arena scores and free-flight behavior. |
-| Mission logic | 112 assertions passed for objectives, success, failure, timers, waves, markers, roles, training and restart. Some mission outcomes are scripted directly. |
+| Keyboard, mouse and gamepad settings | 15 input checks passed for response shaping, left-stick pitch direction, defaults and customized bindings, shortcut matching, JSON round-trip and partial settings recovery. Physical gamepad feel remains untested. |
+| Profile and save recovery | Profile and save-store checks passed for purchases, upgrades, progression, versioned saves, previous-good backups and recovery from corrupt or unsupported files. Clean-PC and long-session recovery remain untested. |
+| Mission logic | 126 assertions passed for objectives, success, failure, timers, waves, markers, roles, training-copy variants, boss damage feedback and restart. Some mission outcomes are scripted directly. |
 | Fleet and combat | Fleet geometry and animation checks passed. Combat and effects checks passed. |
 | Audio | 16 resources and six loops passed synchronized lengths, cues, dynamic mix, pause and mute checks. |
-| Integrated scenes | 253 checks passed headless and again with Vulkan, including the main modes, help, pause, cameras, maps, scoreboard, restart, weather and graphics combinations. |
-| Flight School | 17 exercises completed using synthetic keyboard events. The rendered run simulated 255 frames, with 16.8 ms median and 46.89 ms p95 frame time. |
-| Tracker-to-game loopback | 346 synthetic UDP samples. Median accepted packet age was 10 ms and p95 was 29 ms. Preview, bank motion, assist and recovery passed. |
+| Integrated smoke | 258 checks passed with 0 failures, including the migrated page flow, full/minimal/off HUD paths and binding capture/cancellation regressions. |
+| Flight School | 17 exercises completed using synthetic keyboard events. The rendered run simulated 256 measured frames, with 16.7 ms median and 49.8 ms p95 frame time. |
+| Tracker-to-game loopback | 364 synthetic UDP samples. Median accepted packet age was 5 ms and p95 was 9 ms. Preview, bank motion, assist and recovery passed. |
 | Windows export | The checked Godot editor and release template imported and exported the project. Skybreak.exe opened the menu, entered Glass Harbor, ran flight, paused, resumed and exited successfully. The screenshot captures were inspected after export. |
+| Responsive UI capture | Native pages and Flight School were inspected at 1280 by 720 and 1600 by 1000. Requested 2560 by 1080 and 3840 by 2160 launches were constrained by the attached display to 1924 by 1055, where menu, campaign and full HUD remained readable. |
 
-The release export self-test completed about 1.93 simulated flight seconds. These checks ran on this development PC. They do not demonstrate first-use behavior on a clean PC, live camera timing, real controller response or long-session stability.
+The release export self-test completed about 0.85 simulated flight seconds in the latest run. These checks ran on this development PC. They do not demonstrate first-use behavior on a clean PC, live camera timing, real controller response or long-session stability.
 
 ## Frame-time sample
 
@@ -35,35 +36,28 @@ The current 720p benchmark used a visible window, GTX 1650, sunset opening fligh
 
 The non-monotonic readings indicate substantial variation during this sample. Repeat across several clean runs before using it to estimate capacity or system requirements. Shader compilation, effects, larger battles and background activity can add frame time. The normal frame cap is 60 FPS.
 
-## 1080p opening-flight sample
+## 1080p performance sample
 
-One visible-window run used the GTX 1650, FSR 2, an uncapped frame rate, disabled VSync and a 1920 × 1055 drawable area. The benchmark warmed for 180 frames and sampled 300 frames for each preset during the opening flight in clear weather. This sample did not include sustained combat, rain or storm effects. It records useful evidence for the 1080p target, but does not establish performance in representative combat and weather.
+Three visible-window runs used the GTX 1650, Godot 4.8 Vulkan, FSR 2, disabled VSync and frame cap, a 1920 by 1055 drawable area, clear-weather opening flight, 180 warm-up frames and 300 measured frames per preset. High quality used 90% render scale. The repeated High samples measured 102.3, 102.8 and 102.9 FPS, with median frame times of 9.800, 9.766 and 9.793 ms and p95 values of 11.528, 10.747 and 10.748 ms. Other preset FPS samples were Medium 127.7 to 130.4, Low 173.0 to 199.4, and Ultra 84.6 to 88.2.
 
-| Quality | 3D scale | FPS | Median ms | P95 ms |
-|---|---:|---:|---:|---:|
-| High | 90% | 95.2 | 9.511 | 10.975 |
-| Medium | 74% | 131.8 | 7.537 | 8.958 |
-| Low | 56% | 199.2 | 4.913 | 6.155 |
-| Ultra | 100% | 89.4 | 11.152 | 13.325 |
+A separate short High-preset stress check added eight hostile aircraft and emitted explosions and flares during 300 measured frames after 180 warm-up frames. It measured 98.7 FPS, 10.352 ms median and 12.897 ms p95. This supports the 60 FPS target for these short scenarios on the tested GTX 1650. The stress harness was temporary and is not retained in the repository, so this specific result is not directly reproducible from the current checkout. None of these samples establishes performance on weaker hardware or during long, weather-heavy sessions.
 
 ## Reproduction
 
 From the extracted project folder, close other game and tracker instances first. Run each command separately in PowerShell.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup_tracker.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Check
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1 -Graphics
-./.tools/godot_console.exe --path game --resolution 1920x1080 --audio-driver Dummy --script res://tests/benchmark.gd
-./.tools/godot.exe --path game --audio-driver Dummy --script res://tests/visual.gd
-```
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup_tracker.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Check
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1 -Graphics
+    ./.tools/godot_console.exe --path game --resolution 1920x1080 --audio-driver Dummy --script res://tests/benchmark.gd
+    ./.tools/godot.exe --path game --audio-driver Dummy --script res://tests/visual.gd
 
-The benchmark window is visible. It warms for 180 frames and measures 300 frames per quality preset. Read the viewport size in the log. Test logs are under .tools. Export captures and export-test.log go in %APPDATA%/Godot/app_userdata/Skybreak. See [the milestone checklist](04-Milestones.md) for manual play checks.
+The benchmark window is visible. It warms for 180 frames and measures 300 frames per quality preset. Read the viewport size in the log. Test logs are under .tools. Export captures and export-test.log go in %APPDATA%/Godot/app_userdata/Skybreak. See the milestone checklist in docs/04-Milestones.md for manual play checks.
 
 ## Limits and remaining checks
 
 - Synthetic landmarks verify the tracker-to-game path. Exposure, camera buffering, live inference, display scanout and perceived response are outside the timing measurement. F3 reports the age of the latest accepted tracker-frame timestamp. Verifying end-to-end response under 80 ms requires a camera and display timing test.
 - A physical gamepad, live hand tracking in varied lighting, installed English speech and a second-PC installation remain unverified.
-- No one-hour soak or 5-to-10-player playtest has been completed. Campaign balance and save recovery over extended play need those checks.
+- Exact 21:9 and 4K display review, one-hour soak and 5-to-10-player playtest remain incomplete. Campaign balance and save recovery over extended play need those checks.
 - The visuals use original polygonal aircraft, procedural scenery, moving cloud layers and a vector cockpit. Buildings and trees are decorative. Collision follows terrain and water. The flight model is designed for a game and is not a training simulator.
 - The original game source, artwork and music do not yet have a public redistribution licence. The user must choose those terms before a commercial release.
