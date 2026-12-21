@@ -165,7 +165,11 @@ func capture_export_image(name: String, settle_frames: int = 3) -> void:
 
 func load_settings():
 	var result = SAVE_STORE.read_json("user://settings.json",SETTINGS_VERSION)
-	if not result.found: return
+	if not result.found:
+		graphics.preset(graphics.detect_first_run_quality())
+		if not SAVE_STORE.write_json("user://settings.json",settings,SETTINGS_VERSION):
+			push_warning("Could not save detected graphics preset")
+		return
 	var disk=result.data
 	for key in settings:
 		var x=disk.get(key)

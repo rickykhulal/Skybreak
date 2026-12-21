@@ -85,7 +85,7 @@ Dogfight Arena resupplies you between waves and keeps your five highest scores. 
 
 ## Settings, performance and troubleshooting
 
-The game starts in a 1280 × 720 window with a 1600 × 900 interface design, High quality and a 60 FPS cap. Resize the window or use F11. Render scale changes the 3D image separately from the HUD. Presets start at 56% for Low, 74% for Medium, 90% for High and 100% for Ultra. Select the preset first, then fine-tune shadows, ambient occlusion, bloom, motion blur, tone mapping, lens flare, grain and camera shake. Choose Dawn, Noon, Sunset, Night or a ten-minute Cycle with Clear, Overcast, Rain, Fog or Storm.
+The game starts in a 1280 × 720 window with a 1600 × 900 interface design and a 60 FPS cap. On first launch it selects Low, Medium or High from the detected graphics adapter type, processor count and system memory, then saves that choice. You can change the preset at any time. Resize the window or use F11. Render scale changes the 3D image separately from the HUD. Presets use 56% for Low, 74% for Medium, 90% for High and 100% for Ultra. Select the preset first, then fine-tune shadows, ambient occlusion, bloom, motion blur, tone mapping, lens flare, grain and camera shake. Choose Dawn, Noon, Sunset, Night or a ten-minute Cycle with Clear, Overcast, Rain, Fog or Storm.
 
 | Problem | What to try |
 |---|---|

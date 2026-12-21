@@ -11,6 +11,7 @@ Tested December 22, 2026 on one Windows x64 PC with an NVIDIA GeForce GTX 1650, 
 | Gesture and UDP contract | 11 Python tests passed, including model inference on a dark frame, calibration, smoothing, mapping and UDP behavior. |
 | Flight model | 42 checks passed for trim, roll and pitch directions, G limits, assist, stalls, recovery, bank retention, turn time, pitch-up, takeoff, landing and impact. |
 | Keyboard, mouse and gamepad settings | 15 input checks passed for response shaping, left-stick pitch direction, defaults and customized bindings, shortcut matching, JSON round-trip and partial settings recovery. Physical gamepad feel remains untested. |
+| First-run graphics preset | 8 checks passed for discrete, integrated, unknown and software adapters, processor/memory thresholds and live adapter detection. The heuristic uses system memory and adapter type without reading dedicated GPU memory, so it is a starting point rather than a benchmark. |
 | Profile and save recovery | Profile and save-store checks passed for purchases, upgrades, progression, versioned saves, previous-good backups and recovery from corrupt or unsupported files. Clean-PC and long-session recovery remain untested. |
 | Mission logic | 126 assertions passed for objectives, success, failure, timers, waves, markers, roles, training-copy variants, boss damage feedback and restart. Some mission outcomes are scripted directly. |
 | Fleet and combat | Fleet geometry and animation checks passed. Combat and effects checks passed. |
@@ -35,6 +36,8 @@ The current 720p benchmark used a visible window, GTX 1650, sunset opening fligh
 | Ultra | 100% | 85.6 | 10.727 | 14.316 |
 
 The non-monotonic readings indicate substantial variation during this sample. Repeat across several clean runs before using it to estimate capacity or system requirements. Shader compilation, effects, larger battles and background activity can add frame time. The normal frame cap is 60 FPS.
+
+On first launch, a discrete adapter with at least four processor cores and 8 GiB of system memory starts at High. Other discrete adapters start at Medium. Integrated adapters start at Medium only with at least six cores and 16 GiB of system memory. Unknown adapters start at Medium only with at least eight cores and 16 GiB. CPU rendering and other integrated systems start at Low. The saved preset can be changed in Settings. Dedicated graphics memory is not queried, and the heuristic has not been checked on a clean Windows PC.
 
 ## 1080p performance sample
 

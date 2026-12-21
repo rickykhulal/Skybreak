@@ -1452,7 +1452,11 @@ func capture_export_image(name: String, settle_frames: int = 3) -> void:
 
 func load_settings():
 	var result = SAVE_STORE.read_json("user://settings.json",SETTINGS_VERSION)
-	if not result.found: return
+	if not result.found:
+		graphics.preset(graphics.detect_first_run_quality())
+		if not SAVE_STORE.write_json("user://settings.json",settings,SETTINGS_VERSION):
+			push_warning("Could not save detected graphics preset")
+		return
 	var disk=result.data
 	for key in settings:
 		var x=disk.get(key)
@@ -8910,6 +8914,34 @@ if __name__ == "__main__":
 extends RefCounted
 var game
 var mat = ShaderMaterial.new()
+const ADAPTER_TYPE_OTHER = 0
+const ADAPTER_TYPE_INTEGRATED = 1
+const ADAPTER_TYPE_DISCRETE = 2
+const ADAPTER_TYPE_CPU = 4
+
+static func recommend_quality(adapter_type: int, processor_count: int, physical_memory_bytes: int) -> int:
+	# Keep integrated and unknown hardware conservative. Owners can always raise the preset.
+	var cores = maxi(1, processor_count)
+	var has_eight_gib = physical_memory_bytes >= 8 * 1024 * 1024 * 1024
+	var has_sixteen_gib = physical_memory_bytes >= 16 * 1024 * 1024 * 1024
+	if adapter_type == ADAPTER_TYPE_DISCRETE:
+		return 2 if cores >= 4 and has_eight_gib else 1
+	if adapter_type == ADAPTER_TYPE_INTEGRATED:
+		return 1 if cores >= 6 and has_sixteen_gib else 0
+	if adapter_type == ADAPTER_TYPE_OTHER:
+		return 1 if cores >= 8 and has_sixteen_gib else 0
+	if adapter_type == ADAPTER_TYPE_CPU:
+		return 0
+	return 0
+
+static func detect_first_run_quality() -> int:
+	var memory = OS.get_memory_info()
+	return recommend_quality(
+		RenderingServer.get_video_adapter_type(),
+		OS.get_processor_count(),
+		int(memory.get("physical", 0))
+	)
+
 func setup(g):
 	game=g
 	mat.shader=preload("res://ui/post.gdshader")
@@ -9235,6 +9267,39 @@ func measure():
 
 ````text
 uid://d2agehu1l65ae
+````
+
+### Skybreak/game/tests/graphics_test.gd
+
+````gdscript
+extends SceneTree
+
+var failures = 0
+
+func check(condition: bool, label: String) -> void:
+	if not condition:
+		failures += 1
+		printerr("FAIL ", label)
+
+func _initialize() -> void:
+	var graphics = preload("res://core/graphics.gd")
+	var gib = 1024 * 1024 * 1024
+	check(graphics.recommend_quality(graphics.ADAPTER_TYPE_DISCRETE, 8, 16 * gib) == 2, "strong discrete PC starts at High")
+	check(graphics.recommend_quality(graphics.ADAPTER_TYPE_DISCRETE, 4, 8 * gib) == 2, "GTX 1650 class PC can start at High")
+	check(graphics.recommend_quality(graphics.ADAPTER_TYPE_DISCRETE, 4, 4 * gib) == 1, "memory-limited discrete PC starts at Medium")
+	check(graphics.recommend_quality(graphics.ADAPTER_TYPE_INTEGRATED, 8, 16 * gib) == 1, "strong integrated PC starts at Medium")
+	check(graphics.recommend_quality(graphics.ADAPTER_TYPE_INTEGRATED, 4, 8 * gib) == 0, "basic integrated PC starts at Low")
+	check(graphics.recommend_quality(graphics.ADAPTER_TYPE_OTHER, 8, 16 * gib) == 1, "unknown adapter stays conservative")
+	check(graphics.recommend_quality(graphics.ADAPTER_TYPE_CPU, 32, 64 * gib) == 0, "software renderer starts at Low")
+	check(graphics.detect_first_run_quality() in [0, 1, 2], "live adapter detection returns a supported preset")
+	print("Graphics preset checks complete, failures = ", failures)
+	quit(failures)
+````
+
+### Skybreak/game/tests/graphics_test.gd.uid
+
+````text
+uid://rclsrcjtinvn
 ````
 
 ### Skybreak/game/tests/input_test.gd
@@ -9847,7 +9912,7 @@ try {
         }
         Write-Host $File (Get-Content -LiteralPath $log -Tail 1)
     }
-    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/mission_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
+    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/graphics_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/mission_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
         Invoke-FlightTest $case
     }
     if ($Graphics) { Invoke-FlightTest 'tests/smoke.gd' -Render }

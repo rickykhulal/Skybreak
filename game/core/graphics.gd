@@ -1,6 +1,34 @@
 extends RefCounted
 var game
 var mat = ShaderMaterial.new()
+const ADAPTER_TYPE_OTHER = 0
+const ADAPTER_TYPE_INTEGRATED = 1
+const ADAPTER_TYPE_DISCRETE = 2
+const ADAPTER_TYPE_CPU = 4
+
+static func recommend_quality(adapter_type: int, processor_count: int, physical_memory_bytes: int) -> int:
+	# Keep integrated and unknown hardware conservative. Owners can always raise the preset.
+	var cores = maxi(1, processor_count)
+	var has_eight_gib = physical_memory_bytes >= 8 * 1024 * 1024 * 1024
+	var has_sixteen_gib = physical_memory_bytes >= 16 * 1024 * 1024 * 1024
+	if adapter_type == ADAPTER_TYPE_DISCRETE:
+		return 2 if cores >= 4 and has_eight_gib else 1
+	if adapter_type == ADAPTER_TYPE_INTEGRATED:
+		return 1 if cores >= 6 and has_sixteen_gib else 0
+	if adapter_type == ADAPTER_TYPE_OTHER:
+		return 1 if cores >= 8 and has_sixteen_gib else 0
+	if adapter_type == ADAPTER_TYPE_CPU:
+		return 0
+	return 0
+
+static func detect_first_run_quality() -> int:
+	var memory = OS.get_memory_info()
+	return recommend_quality(
+		RenderingServer.get_video_adapter_type(),
+		OS.get_processor_count(),
+		int(memory.get("physical", 0))
+	)
+
 func setup(g):
 	game=g
 	mat.shader=preload("res://ui/post.gdshader")
