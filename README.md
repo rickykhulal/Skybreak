@@ -2,9 +2,9 @@
 
 **Made by GPT 6.3 Astra xhigh**
 
-**[Download Skybreak for Windows (64-bit ZIP)](https://github.com/rickykhulal/flight-simu/releases/latest/download/Skybreak-Windows.zip)** · [Releases and checksums](https://github.com/rickykhulal/flight-simu/releases)
+**[Current public Windows ZIP (v1.0.0)](https://github.com/rickykhulal/flight-simu/releases/latest/download/Skybreak-Windows.zip)** · [Releases and checksums](https://github.com/rickykhulal/flight-simu/releases)
 
-Anyone can download and play Skybreak for free. Extract the ZIP and double-click **Play Skybreak.cmd** or open **build/Skybreak.exe**. The Windows ZIP includes the game, source code and optional hand controls. GitHub’s **Code → Download ZIP** contains only the source project.
+The public release is still v1.0.0. Newer workspace changes have not been published. The original game source, artwork and music have no public reuse licence yet, so the existing download does not grant rights to reuse those works. See [Assets and licenses](docs/Assets.md). The updated package will be published after the final title and licence are chosen.
 
 A single-player flight game for 64-bit Windows. Learn the controls in Flight School, explore the islands in Free Flight, fly six campaign sorties, or try for a personal best in Dogfight Arena. Keyboard controls work immediately. A gamepad and webcam are optional.
 
@@ -16,7 +16,7 @@ A single-player flight game for 64-bit Windows. Learn the controls in Flight Sch
 
 1. Extract the entire package into a writable folder such as Documents. Open **build** and double-click **Skybreak.exe**. You can also use **Play Skybreak.cmd**. The game data is embedded in the executable. Keep the rest of the package for gestures, licensing and source. If you have only the source, follow [Run and build from source](#run-and-build-from-source) below.
 2. Click **Flight School**, then **Launch flight**. You start airborne. Wait for the first prompt, tap **D** to bank right and **A** to roll back toward level. Short presses help. **S** lifts the nose and **W** lowers it.
-3. Follow the 17 exercises at your own pace. Each gesture has a keyboard alternative. **F1** opens the controls. **P** pauses or resumes. From the pause menu, use **Restart** to try again.
+3. Follow the 18 exercises at your own pace, including mouse aim. Gesture lessons have keyboard alternatives. Enable **Mouse aim** in Controls, then move the cursor off center for the mouse-aim exercise. **F1** opens the controls. **P** pauses or resumes. From the pause menu, use **Restart** to try again.
 4. Choose **Free Flight** for an untimed flight without enemies. Press **M** to find the runway, **V** for cockpit view and **F11** to toggle fullscreen. Pause and choose **End flight** to finish.
 
 ## Optional webcam input
@@ -59,11 +59,12 @@ The tracker processes images locally. Controls, the reduced JPEG preview and rec
 | Select target | R | Second hand fist | X |
 | Flares | C | Second hand open | Y |
 | Change pinch action | [ or ] | Second hand swipe | D-pad left / right |
-
-In **Settings → Controls → Configure bindings**, remap keyboard axes, combat actions, gamepad axes and buttons, or system shortcuts. The Controls page also has mouse aim, pitch inversion, controller dead zone and response-curve options. Mouse aim steers toward the pointer's position relative to the center of the game window.
+| Wingman attack / cover | F5 / F6 | — | Left-stick / right-stick click |
 | Campaign payload | H | Use keyboard | Use keyboard |
 | Cycle view | V | — | Back |
 | Pause | P or Esc | — | Start |
+
+In **Settings → Controls → Configure bindings**, remap keyboard axes, combat actions, gamepad axes and buttons, or system shortcuts. The Controls page also has mouse aim, pitch inversion, controller dead zone and response-curve options. Mouse aim steers toward the pointer's position relative to the center of the game window.
 
 - **V** cycles chase, cockpit, cinematic and free orbit. In free orbit, drag with the right mouse button and scroll to zoom.
 - **Tab** shows the mission board. **M** shows the map. **Esc** closes an open board or map first. **F3** toggles telemetry. **F11** toggles fullscreen.
@@ -74,10 +75,10 @@ In **Settings → Controls → Configure bindings**, remap keyboard axes, combat
 
 | Campaign flight | Goal |
 |---|---|
-| Glass Harbor | Keep Lark flying until the courier leaves the sector. |
+| Glass Harbor | Keep Lark above half strength until she reaches the beacon. |
 | Ashen Gate | Follow the gold marker. Use H when the drop prompt appears. |
 | First Light | Wait for identification and clear the three contacts before time runs out. |
-| Iron Veil | Protect Northstar through two waves or hold until relief arrives. |
+| Iron Veil | Keep Northstar above half strength through two waves or until relief arrives. |
 | Low Current | Fly through the six gates in sequence. Use the next highlighted marker. |
 | Skyfall | Defeat Leviathan before it leaves the islands. |
 
@@ -100,7 +101,7 @@ The game starts in a 1280 × 720 window with a 1600 × 900 interface design and 
 
 Open `%APPDATA%/Godot/app_userdata/Skybreak` in Explorer for `pilot.json`, `settings.json` and `logs/skybreak.log`. Back up your pilot file before changing installations. For a settings reset, exit the game and rename `settings.json`. Tracker logs are in `%LOCALAPPDATA%/Skybreak/tracker.log`. Gameplay tuning, difficulty values, defaults and input timing are in `game/data/tuning.json`. [Tracker details](docs/Tracker.md) cover mapping, calibration and diagnostics.
 
-**Measurement limits.** F3 reports FPS and the age of an accepted control packet, measured from the tracker frame timestamp. This excludes exposure, camera buffering before capture and display scanout. Synthetic UDP tests exercise timing and recovery. One 1080p opening-flight sample on the GTX 1650 measured 95.2 FPS at High with FSR 2, with 9.511 ms median and 10.975 ms p95 across 300 frames at 1920 × 1055 drawable resolution. The clear-weather sample does not establish performance during sustained combat, rain or storm. The separate 720p benchmark varied sharply between presets. See [the full conditions and results](docs/Tests.md). Physical hand-to-screen timing under 80 ms remains unverified. A second-PC install, real camera lighting, headset and gamepad feel remain hands-on checks.
+**Measurement limits.** F3 reports FPS and the age of an accepted control packet, measured from the tracker frame timestamp. This excludes exposure, camera buffering before capture and display scanout. Synthetic UDP tests exercise timing and recovery. Three short 1080p opening-flight samples on the GTX 1650 measured 102.3 to 102.9 FPS at High with FSR 2, with median frame times of 9.766 to 9.800 ms and p95 values of 10.747 to 11.528 ms across 300 frames at a 1920 × 1055 drawable resolution. A temporary eight-enemy stress sample measured 98.7 FPS, with 10.352 ms median and 12.897 ms p95. These short runs do not establish performance on weaker hardware or during long, weather-heavy sessions. The separate 720p benchmark varied sharply between presets. See [the full conditions and results](docs/Tests.md). Physical hand-to-screen timing under 80 ms remains unverified. A second-PC install, real camera lighting and physical gamepad feel remain hands-on checks.
 
 ## Run and build from source
 

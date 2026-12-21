@@ -8,15 +8,16 @@ Take off over a remote archipelago in a single-player combat flight game. Learn 
 
 ## Longer description
 
-The islands are open, and every sortie starts in the air. Fly six campaign missions, practice at your own pace in Flight School, explore the coast in Free Flight or survive increasingly difficult Dogfight Arena waves. Tune your aircraft in the hangar, earn credits and improve its equipment.
+The islands are open, and every sortie starts in the air. Fly six linked campaign missions with story checkpoints and radio subtitles, practice at your own pace in Flight School, explore the coast in Free Flight or survive increasingly difficult Dogfight Arena waves. Tune your aircraft in the hangar, earn credits and improve its equipment.
 
 Choose keyboard and mouse or a gamepad. Optional hand controls process camera input locally and can be used alongside the standard controls. The game includes adjustable flight handling, remappable controls, cockpit and chase views, readable HUD modes, subtitles, colorblind-safe markers, reduced flashing and separate audio levels.
 
 ## Feature list
 
 - Single-player combat flight across a procedural island setting
-- Six campaign sorties, 17 Flight School exercises, Free Flight and Dogfight Arena
+- Six linked campaign sorties with retryable checkpoints, 18 Flight School exercises, Free Flight and Dogfight Arena
 - Keyboard and mouse support, plus remappable gamepad controls
+- Remappable Attack and Cover orders for living fighter wingmen
 - Optional local webcam hand input
 - Multiple aircraft, upgrades, three handling modes and saved progression
 - Chase and cockpit views with full, minimal and off HUD modes

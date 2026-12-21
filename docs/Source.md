@@ -982,12 +982,14 @@ const DEFAULT_BINDINGS = {
 	},
 	"system_keys": {
 		"pause": KEY_P, "camera": KEY_V, "map": KEY_M, "board": KEY_TAB,
-		"calibrate": KEY_J, "preview": KEY_I, "fullscreen": KEY_F11, "bomb": KEY_H, "help": KEY_F1
+		"calibrate": KEY_J, "preview": KEY_I, "fullscreen": KEY_F11, "bomb": KEY_H, "help": KEY_F1,
+		"wing_attack": KEY_F5, "wing_cover": KEY_F6
 	},
 	"system_pad": {
 		"pause": JOY_BUTTON_START, "camera": JOY_BUTTON_BACK,
 		"map": JOY_BUTTON_DPAD_UP, "board": JOY_BUTTON_DPAD_DOWN,
-		"calibrate": -1, "preview": -1, "fullscreen": -1, "bomb": -1, "help": -1
+		"calibrate": -1, "preview": -1, "fullscreen": -1, "bomb": -1, "help": -1,
+		"wing_attack": JOY_BUTTON_LEFT_STICK, "wing_cover": JOY_BUTTON_RIGHT_STICK
 	}
 }
 
@@ -1322,6 +1324,7 @@ var cam_bank=0.
 var closing=false
 var camera_velocity=Vector3.ZERO
 var camera_spring_pos=Vector3.ZERO
+var camera_reset_pending=true
 
 func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): shutdown()
@@ -1504,6 +1507,9 @@ func fit_player():
 	pilot.fit(flight)
 
 func start(id):
+	if not testing and id in [0,1,2,3,4,5] and not pilot.campaign.is_unlocked(id):
+		notify("Campaign checkpoint locked")
+		return
 	state="playing"
 	elapsed=0.
 	death=0.
@@ -1520,12 +1526,18 @@ func start(id):
 	fit_player()
 	world.set_slice(slice==1)
 	mission.begin(id)
+	if id in [0,1,2,3,4,5] and not testing:
+		pilot.campaign.begin_sortie(id)
+		pilot.save()
+	var initial_up=(Basis(Vector3.UP,-flight.heading)*Basis(Vector3.RIGHT,flight.pitch)).y
+	camera_spring_pos=flight.pos+flight.basis.z*23.5+initial_up*6.8
+	camera_velocity=Vector3.ZERO
+	camera_reset_pending=true
 	if slice==2: squad.spawn("Wasp",0,flight.pos+Vector3.FORWARD*730).role="drone"
 	player.transform=Transform3D(flight.basis,flight.pos)
 	player.reset_physics_interpolation()
 	hud.reset()
 	panel.show_page("")
-	update_camera(0.)
 	print("Departure ",id," / ",pilot.data.selected)
 
 func finish(won,reason):
@@ -1536,6 +1548,9 @@ func finish(won,reason):
 	mission.result=reason
 	mission.score=combat.score
 	if not testing and slice==0: pilot.reward(won,mission.id,mission.score)
+	if mission.id in [0,1,2,3,4,5] and not testing:
+		pilot.campaign.finish_sortie(mission.id,won)
+		pilot.save()
 	sound.play_event("win" if won else "fail")
 	hud.reset()
 	panel.show_page("result")
@@ -1543,6 +1558,7 @@ func finish(won,reason):
 
 func home():
 	state="menu"
+	camera_reset_pending=true
 	notice_time=0.
 	squad.reset()
 	combat.reset()
@@ -1613,6 +1629,12 @@ func _input(event):
 	if state!="playing":
 		panel.handle(event)
 		return
+	if input.matches_system_action("wing_attack",event):
+		notify("Wingman order: Attack" if squad.issue_wingman_order("attack") else "No wingman available")
+		return
+	if input.matches_system_action("wing_cover",event):
+		notify("Wingman order: Cover" if squad.issue_wingman_order("cover") else "No wingman available")
+		return
 	if input.matches_system_action("camera",event):
 		camera_mode=(camera_mode+1)%4
 		notify(["Chase","Cockpit","Cinematic","Free orbit   /   Right drag + wheel"][camera_mode])
@@ -1638,7 +1660,9 @@ func _input(event):
 
 func _physics_process(dt):
 	controls=input.poll()
-	if state!="playing": return
+	if state!="playing":
+		update_camera(dt)
+		return
 	if death>0:
 		death-=dt
 		effects.tick(dt)
@@ -1659,6 +1683,10 @@ func _physics_process(dt):
 		effects.explode(flight.pos)
 		return
 	mission.tick(dt)
+	var mission_stage = maxi(int(mission.stage), int(mission.wave))
+	if not testing and mission.id in [0,1,2,3,4,5] and pilot.campaign.record_stage(mission.id,mission_stage):
+		pilot.save()
+	update_camera(dt)
 
 func update_camera(dt):
 	cockpit_view.visible=state=="playing" and death<=0.0 and camera_mode==1
@@ -1675,6 +1703,7 @@ func update_camera(dt):
 		var p=center+camera.basis.x*5.46+Vector3.UP*(.26*sin(a)-.2)
 		player.transform=Transform3D(Basis(Vector3.UP,2.17+.068*sin(a))*Basis(Vector3.RIGHT,-.082)*Basis(Vector3.BACK,.37+.046*cos(a)),p)
 		fleet.animate(player,dt,{},0.,.7)
+		reset_camera_interpolation_if_pending()
 		return
 	if state!="playing" or death>0: return
 	var f=flight
@@ -1723,12 +1752,21 @@ func update_camera(dt):
 	if cockpit_view.visible:
 		cockpit_view.global_transform=camera.global_transform
 		cockpit_view.update_instruments(f.speed,f.pos.y,f.heading,f.throttle)
+	reset_camera_interpolation_if_pending()
 
-func apply_mouse_aim():
+func reset_camera_interpolation_if_pending() -> void:
+	if not camera_reset_pending: return
+	camera.reset_physics_interpolation()
+	camera_reset_pending=false
+
+# The optional position lets headless tests exercise the live cursor mapping.
+func apply_mouse_aim(mouse_position=null):
 	if state!="playing": return
 	var size=get_viewport().get_visible_rect().size
 	if size.x<1.0 or size.y<1.0: return
-	var offset=(get_viewport().get_mouse_position()-size*.5)/(size*.5)
+	var pointer=get_viewport().get_mouse_position() if mouse_position==null else Vector2(mouse_position)
+	if pointer.x<0.0 or pointer.y<0.0 or pointer.x>=size.x or pointer.y>=size.y: return
+	var offset=(pointer-size*.5)/(size*.5)
 	var target_roll=clampf(offset.x*float(settings.roll),-1.0,1.0)
 	var pitch_direction=-1.0 if settings.get("pitch_invert",false) else 1.0
 	var target_pitch=clampf(-offset.y*float(settings.pitch)*pitch_direction,-1.0,1.0)
@@ -1738,7 +1776,6 @@ func apply_mouse_aim():
 func _process(dt):
 	clock+=dt
 	notice_time-=dt
-	update_camera(dt)
 	world.tick(dt,camera)
 	graphics.tick(dt)
 	sound.tick(dt)
@@ -1770,7 +1807,7 @@ config_version=5
 
 [application]
 config/name="Skybreak"
-config/version="1.0.0"
+config/version="1.1.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
@@ -4861,6 +4898,7 @@ var clock = 0.0
 var uid = 0
 var cfg
 var reinforcements = false
+var wingman_order = "attack"
 const TAGS = ["NOVA","ECHO","FROST","EMBER","ONYX","LIMA","NORTH","CIRRUS","JADE","VIOLET","FABLE","SABLE"]
 const DURABILITY = {"Atlas":205,"Manta":95,"Courier":335,"Spire":110,"Leviathan":925,"Wasp":65,"Talon":110,"Vector":85}
 
@@ -4875,6 +4913,7 @@ func reset():
 	clock = 0
 	uid = 0
 	reinforcements = false
+	wingman_order = "attack"
 
 func spawn(kind,team,pos):
 	var model = game.fleet.make(kind,team)
@@ -4882,10 +4921,22 @@ func spawn(kind,team,pos):
 	model.position = pos
 	var skill = clampi(int(game.settings.difficulty)+uid%3-1,0,2)
 	var hp = DURABILITY.get(kind,145)
-	var u = {"name":TAGS[uid%TAGS.size()]+"-%02d"%(uid+1),"kind":kind,"id":uid,"team":team,"pos":pos,"vel":Vector3.FORWARD*125.0,"hp":float(hp),"max_hp":float(hp),"engine":1.0,"wing":1.0,"armor":1.0,"model":model,"state":"Patrol","skill":skill,"decoy":0.0,"cool":3.6+uid*0.47,"bank":0.0,"anchor":pos,"evade":0.0,"prev_hp":hp,"role":"fighter","goal":pos,"last_call":0.0}
+	var u = {"name":TAGS[uid%TAGS.size()]+"-%02d"%(uid+1),"kind":kind,"id":uid,"team":team,"pos":pos,"vel":Vector3.FORWARD*125.0,"hp":float(hp),"max_hp":float(hp),"engine":1.0,"wing":1.0,"armor":1.0,"model":model,"state":"Patrol","skill":skill,"decoy":0.0,"cool":3.6+uid*0.47,"bank":0.0,"anchor":pos,"evade":0.0,"prev_hp":hp,"role":"fighter","goal":pos,"last_call":0.0,"command":wingman_order if team==1 else ""}
 	uid += 1
 	units.append(u)
 	return u
+
+func has_wingmen() -> bool:
+	for u in units:
+		if u.team==1 and u.role=="fighter" and u.hp>0: return true
+	return false
+
+func issue_wingman_order(order:String) -> bool:
+	if order not in ["attack","cover"] or not has_wingmen(): return false
+	wingman_order=order
+	for u in units:
+		if u.team==1 and u.role=="fighter" and u.hp>0: u.command=order
+	return true
 
 func nearest(origin,team):
 	var best = {}
@@ -4947,9 +4998,13 @@ func step_unit(u,dt):
 	u.cool -= dt
 	u.evade -= dt
 	if u.team==1:
-		victim = nearest(u.pos,0)
-		active = not victim.is_empty()
-		if not active: goal = f.pos+f.basis*Vector3(-72,18,53)
+		if u.role=="fighter" and u.get("command","attack")=="cover":
+			active = false
+			goal = f.pos+f.basis*Vector3(-72,18,53)
+		else:
+			victim = nearest(u.pos,0)
+			active = not victim.is_empty()
+			if not active: goal = f.pos+f.basis*Vector3(-72,18,53)
 	elif u.role=="hunter" and game.mission.protected.get("hp",0)>0:
 		victim = game.mission.protected
 	if victim: goal = victim.pos
@@ -6222,6 +6277,7 @@ func _draw():
 		missile_cue()
 		critical_status()
 		damage_status()
+		wingman_prompt()
 		radio_subtitle()
 		return
 	if game.camera_mode in [0,1]: horizon()
@@ -6237,6 +6293,7 @@ func _draw():
 		instruments()
 		radar(Vector2(166,728),111.)
 		tracking()
+	wingman_prompt()
 	warnings()
 	missile_cue()
 	if map_open: map_screen()
@@ -6244,6 +6301,13 @@ func _draw():
 	if debug and OS.is_debug_build(): telemetry()
 	if tuning_debug and OS.is_debug_build(): tuning_panel()
 	radio_subtitle()
+
+func wingman_prompt() -> void:
+	if not game.squad.has_wingmen(): return
+	var attack=game.panel.binding_label("syskey/wing_attack")+" / "+game.panel.binding_label("syspad/wing_attack")
+	var cover=game.panel.binding_label("syskey/wing_cover")+" / "+game.panel.binding_label("syspad/wing_cover")
+	box(420,119,760,34,SHADE)
+	micro(800,142,"WINGMAN  %s   /   %s ATTACK   ·   %s COVER"%[game.squad.wingman_order.to_upper(),attack,cover],WHITE,14,1)
 
 func offscreen_cues(essential_only:=false):
 	for unit in game.squad.units:
@@ -6747,8 +6811,8 @@ const AXIS_SLOTS=["pitch","roll","yaw","throttle"]
 const AXIS_LABELS=["Pitch axis","Roll axis","Yaw axis","Throttle axis"]
 const ACTION_SLOTS=["gun","missile","lock","flare","boost","gear","prev","next"]
 const ACTION_LABELS={"gun":"Fire guns","missile":"Launch missile","lock":"Lock target","flare":"Release flares","boost":"Boost","gear":"Landing gear","prev":"Previous weapon","next":"Next weapon"}
-const SYSTEM_SLOTS=["pause","camera","map","board","calibrate","preview","fullscreen","bomb","help"]
-const SYSTEM_LABELS={"pause":"Pause flight","camera":"Change view","map":"Toggle map","board":"Mission board","calibrate":"Calibrate hand input","preview":"Camera preview","fullscreen":"Fullscreen","bomb":"Drop bomb","help":"Controls help"}
+const SYSTEM_SLOTS=["pause","camera","map","board","calibrate","preview","fullscreen","bomb","help","wing_attack","wing_cover"]
+const SYSTEM_LABELS={"pause":"Pause flight","camera":"Change view","map":"Toggle map","board":"Mission board","calibrate":"Calibrate hand input","preview":"Camera preview","fullscreen":"Fullscreen","bomb":"Drop bomb","help":"Controls help","wing_attack":"Wingman attack","wing_cover":"Wingman cover"}
 const FIELDS=[[["Quality","quality"],["3D upscaler","upscaler"],["Anti-aliasing","antialiasing"],["Render scale","scale"],["Frame cap","fps"],["Time of day","time"],["Weather","weather"],["Sun shadows","shadows"],["Ambient occlusion","ssao"],["Bloom","bloom"],["Motion blur","blur"],["Tone mapping","tonemap"],["Lens flare","lens"],["Film grain","grain"],["Camera shake","shake"]],[["Flight model","difficulty"],["Gesture input","gestures"],["Camera preview","preview"],["Roll sensitivity","roll"],["Pitch sensitivity","pitch"],["Yaw sensitivity","yaw"]],[["Master","master"],["Music","music"],["Flight + radio","sfx"]]]
 
 func setup(g):
@@ -6823,7 +6887,12 @@ func activate(key,direction=1):
 		return
 	var value=key.get_slice("/",1)
 	match key.get_slice("/",0):
-		"brief": choice=int(value); show_page("briefing",true)
+		"brief":
+			var requested=int(value)
+			if requested < 6 and not game.testing and not game.pilot.campaign.is_unlocked(requested):
+				game.notify("Complete the previous mission first")
+				return
+			choice=requested; show_page("briefing",true)
 		"fly": launch_sortie()
 		"next": choice=game.mission.id+1; show_page("briefing",true)
 		"again": game.start(game.mission.id)
@@ -7053,7 +7122,8 @@ func _draw():
 			micro(86,231,"ARCHIPELAGO   /   MISSION SELECT",GOLD,17)
 			for i in 6:
 				var data=game.mission.DATA[i]
-				button(85,274+i*77,520,68,"0%d     %s"%[i+1,data.name],"brief/"+str(i),i in p.data.cleared,"CLEARED" if i in p.data.cleared else data.kind)
+				var locked = not game.pilot.campaign.is_unlocked(i)
+				button(85,274+i*77,520,68,"0%d     %s"%[i+1,data.name],"brief/"+str(i),i in p.data.cleared,"LOCKED" if locked else ("CLEARED" if i in p.data.cleared else data.kind))
 			button(85,756,174,47,"Back","back")
 		"briefing":
 			var data=game.mission.DATA[choice]
@@ -7062,7 +7132,10 @@ func _draw():
 			var y=para(86,326,data.brief,514,24)
 			micro(86,y+43,"OBJECTIVE",CYAN,16)
 			y=para(86,y+82,data.objective,515,22)
-			micro(86,y+36,p.data.selected.to_upper()+"   /   "+OPTIONS.difficulty[s.difficulty].to_upper(),DIM,17)
+			var story_link=game.pilot.campaign.story_link_for(choice)
+			if not story_link.is_empty():
+				micro(86,y+34,"STORY LINK  /  "+story_link,DIM,14)
+			micro(86,y+58,p.data.selected.to_upper()+"   /   "+OPTIONS.difficulty[s.difficulty].to_upper(),DIM,17)
 			if choice==7: records(86,600)
 			button(85,701,330,66,"Launch flight","fly",true)
 			button(431,701,170,66,"Back","back")
@@ -7211,7 +7284,7 @@ func bindings_system_view():
 	micro(990,289,"GAMEPAD",GOLD,16)
 	for i in SYSTEM_SLOTS.size():
 		var slot=SYSTEM_SLOTS[i]
-		var y=300+i*48
+		var y=296+i*39
 		box(85,y,340,40,Color(.04,.09,.13,.86))
 		label(102,y+27,SYSTEM_LABELS[slot],19,WHITE)
 		button(445,y,510,40,binding_label("syskey/"+slot),"bind/syskey/"+slot,false,"KEY")
@@ -7229,7 +7302,7 @@ func guide():
 	micro(86,234,"PRIMARY HAND",GOLD,18)
 	micro(582,234,"KEYBOARD",GOLD,18)
 	micro(974,234,"ACTION",GOLD,18)
-	var rows=[["Tilt wrist left / right",binding_label("key/roll_negative")+" / "+binding_label("key/roll_positive"),"Bank left / right"],["Move down / up",binding_label("key/pitch_negative")+" / "+binding_label("key/pitch_positive"),"Nose down / up"],["Move left / right",binding_label("key/yaw_negative")+" / "+binding_label("key/yaw_positive"),"Rudder left / right"],["Open palm / fist",binding_label("key/throttle_positive")+" / "+binding_label("key/throttle_negative"),"Power up / brake"],["Pinch / peace sign",binding_label("key/gun")+" / "+binding_label("key/missile"),"Fire guns / launch when locked"],["Thumbs up / push forward",binding_label("key/gear")+" / "+binding_label("key/boost"),"Landing gear / boost"],["Second hand fist / palm",binding_label("key/lock")+" / "+binding_label("key/flare"),"Select target / flares"],["Second hand swipe",binding_label("key/prev")+" / "+binding_label("key/next"),"Change pinch weapon"],["Camera controls",binding_label("syskey/calibrate")+" / "+binding_label("syskey/preview"),"Recalibrate / show preview"],["Flight views",binding_label("syskey/camera")+" / "+binding_label("syskey/map")+" / "+binding_label("syskey/board"),"Change camera / map / mission"],["System","Esc or "+binding_label("syskey/pause"),"Pause / telemetry (F3)"],["Bombing run",binding_label("syskey/bomb"),"Drop over gold objective"]]
+	var rows=[["Tilt wrist left / right",binding_label("key/roll_negative")+" / "+binding_label("key/roll_positive"),"Bank left / right"],["Move down / up",binding_label("key/pitch_negative")+" / "+binding_label("key/pitch_positive"),"Nose down / up"],["Move left / right",binding_label("key/yaw_negative")+" / "+binding_label("key/yaw_positive"),"Rudder left / right"],["Open palm / fist",binding_label("key/throttle_positive")+" / "+binding_label("key/throttle_negative"),"Power up / brake"],["Pinch / peace sign",binding_label("key/gun")+" / "+binding_label("key/missile"),"Fire guns / launch when locked"],["Thumbs up / push forward",binding_label("key/gear")+" / "+binding_label("key/boost"),"Landing gear / boost"],["Second hand fist / palm",binding_label("key/lock")+" / "+binding_label("key/flare"),"Select target / flares"],["Second hand swipe",binding_label("key/prev")+" / "+binding_label("key/next"),"Change pinch weapon"],["Camera controls",binding_label("syskey/calibrate")+" / "+binding_label("syskey/preview"),"Recalibrate / show preview"],["Flight views",binding_label("syskey/camera")+" / "+binding_label("syskey/map")+" / "+binding_label("syskey/board"),"Change camera / map / mission"],["Wingman orders",binding_label("syskey/wing_attack")+" / "+binding_label("syskey/wing_cover"),"Attack nearby hostiles / cover your aircraft"],["System","Esc or "+binding_label("syskey/pause"),"Pause / telemetry (F3)"],["Bombing run",binding_label("syskey/bomb"),"Drop over gold objective"]]
 	for i in rows.size():
 		var y=278+i*38
 		if i%2==0: box(82,y-26,1436,37,Color(.48,.7,.9,.072))
@@ -7256,7 +7329,7 @@ extends RefCounted
 const DATA = [
 	{"name":"Glass Harbor", "kind":"ESCORT", "time":46,
 	"brief":"Courier Lark carries the island crews home. Fly with Kite and protect Lark until the aircraft leaves the patrol sector.",
-	"objective":"Keep Lark airborne until it reaches the northern beacon."},
+	"objective":"Keep Lark above half strength until she reaches the beacon."},
 	{"name":"Ashen Gate", "kind":"BOMBING RUN", "time":180,
 	"brief":"A relay at the eastern outpost is blocking island traffic. Follow the gold marker and press H when the drop zone lights up.",
 	"objective":"Fly over the marked relay and press H to drop a payload."},
@@ -7264,8 +7337,8 @@ const DATA = [
 	"brief":"Three unknown aircraft have entered the patrol corridor. Wait for identification, then clear the formation before the clock expires.",
 	"objective":"Track the three unknown contacts until they are identified."},
 	{"name":"Iron Veil", "kind":"BASE DEFENSE", "time":75,
-	"brief":"Two waves are closing on Northstar airfield. Protect the tower with Kite until relief arrives or clear both waves early.",
-	"objective":"Keep the Northstar tower intact through both waves."},
+	"brief":"Two waves are closing on Northstar airfield. Keep the tower above half strength until relief arrives, or clear both waves early.",
+	"objective":"Keep tower above half strength or clear both waves early."},
 	{"name":"Low Current", "kind":"TERRAIN RUN", "time":118,
 	"brief":"Follow six gates over the runway and across the channel. Descend toward the first gate and keep the next marker in sight.",
 	"objective":"Fly through the six low-altitude gates in order."},
@@ -7279,11 +7352,19 @@ const DATA = [
 	"brief":"Survive increasingly large formations. Each cleared wave earns a resupply and a score bonus. The best five runs stay on your pilot record.",
 	"objective":"Clear each wave to resupply and build your score."},
 	{"name":"Flight School", "kind":"TRAINING", "time":0,
-	"brief":"Start with keyboard, then try a gamepad. To steer with the mouse, enable Mouse aim in Controls and move the cursor. Gesture tips appear only while hand input is enabled. Exercises are untimed.",
+	"brief":"Start with keyboard, then try a gamepad. Flight School includes a mouse-aim exercise. Enable Mouse aim in Controls and move the cursor. Gesture tips appear only with hand input enabled. Exercises are untimed.",
 	"objective":"Keyboard: wait 3 seconds. Gamepad: release the stick."}
 ]
-const LESSON_COUNT = 17
+const LESSON_COUNT = 18
 const GATE_X = [0, 85, 155, 30, -140, -70]
+const RADIO_OPENERS = [
+	"Skybreak, Lark is moving. Keep her clear of the hunters.",
+	"Skybreak, mark the relay. Release payloads when the zone lights up.",
+	"Three unknown aircraft ahead. Hold fire until control confirms their identity.",
+	"Northstar is under attack. Keep the tower standing through both waves.",
+	"Course control, six gates ahead. Stay low and follow each marker.",
+	"Leviathan is closing on the islands. Clear its escorts, then the carrier."
+]
 var game
 var id = 6
 var time = 0.0
@@ -7389,6 +7470,10 @@ func begin(which):
 		8:
 			game.flight.pos.y = 1670.0
 			previous = game.flight.pos
+	if id < RADIO_OPENERS.size(): _radio(RADIO_OPENERS[id])
+
+func _radio(line: String) -> void:
+	game.sound.say_radio(line)
 
 func _spawn(kind, pos, role="fighter"):
 	var unit = game.squad.spawn(kind, 0, pos)
@@ -7437,18 +7522,25 @@ func tick(dt):
 			if protected.hp <= 0:
 				end(false, "Lark was lost before reaching the beacon.")
 			elif protected.pos.distance_to(protected.goal) <= 180.0:
-				end(true, "Lark reached the northern beacon with its crew safe.")
+				if protected.hp >= protected.max_hp * 0.5:
+					end(true, "Lark reached the beacon with her crew safe.")
+				else:
+					end(false, "Lark reached the beacon below half strength.")
 			elif time > limit + 18:
 				end(false, "Lark missed its pickup window.")
 			elif stage == 0 and time >= limit*0.48:
 				stage = 1
 				_spawn("Talon", protected.pos + Vector3(-290, 135, -1560), "hunter")
 				game.notify("Lark is halfway home. Another contact approaching.")
+				_radio("Another hunter is closing on Lark. Kite is moving to intercept.")
 		1:
 			var delta = focus.pos - game.flight.pos
 			var radius = float(game.tuning.combat.get("drop_radius", 135))
 			if Vector2(delta.x, delta.z).length() <= radius:
 				objective = "In the drop zone. Press H now."
+				if stage == 0:
+					stage = 1
+					_radio("Drop zone confirmed. Press H to release the payload.")
 			else: objective = DATA[id].objective
 			if focus.hp <= 0: end(true, "Relay offline. The island crews can transmit again.")
 			elif time >= limit: end(false, "The relay is still online. The flight window has closed.")
@@ -7461,6 +7553,7 @@ func tick(dt):
 						u.team = 0
 						u.role = "fighter"
 					game.notify("Contacts identified. Corridor closed to civilian traffic.")
+					_radio("Control confirms hostiles. Clear the three aircraft from the corridor.")
 					objective = "Clear all three contacts before the timer runs out."
 			else:
 				markers.clear()
@@ -7470,11 +7563,17 @@ func tick(dt):
 				elif time >= limit: end(false, "The formation crossed the patrol boundary.")
 		3:
 			if protected.hp <= 0: end(false, "The Northstar tower fell before relief arrived.")
-			elif time >= limit or (wave == 2 and remaining == 0):
+			elif wave == 2 and remaining == 0:
 				end(true, "Northstar is secure. Relief has taken over.")
+			elif time >= limit:
+				if protected.hp >= protected.max_hp * 0.5:
+					end(true, "Northstar held until relief arrived.")
+				else:
+					end(false, "Northstar fell below half strength before relief.")
 			elif wave == 1 and (remaining == 0 or time >= limit * 0.46):
 				_defense_wave()
 				game.notify("Second wave approaching Northstar")
+				_radio("Northstar, second wave inbound. Kite is covering the approach.")
 		4:
 			var gate = markers[0]
 			var nearest = previous
@@ -7485,7 +7584,9 @@ func tick(dt):
 				markers.pop_front()
 				game.combat.score += 100
 				if markers.is_empty(): end(true, "All six gates cleared in order.")
-				else: game.notify("Gate %d / 6 cleared" % stage)
+				else:
+					game.notify("Gate %d / 6 cleared" % stage)
+					if stage == 1: _radio("First gate clear. Hold this altitude for the next marker.")
 			elif time >= limit: end(false, "Time expired at gate %d of 6." % (stage + 1))
 		5:
 			markers[0] = focus.pos
@@ -7495,6 +7596,7 @@ func tick(dt):
 				feedback_stage = 1
 				objective = "Leviathan is below half strength. Keep pressure on the carrier."
 				game.notify("Leviathan is breaking apart. Stay on the carrier.")
+				_radio("Leviathan's armor is failing. Stay on target and finish the carrier.")
 		7:
 			if remaining == 0:
 				if arena_clock < 0:
@@ -7531,7 +7633,8 @@ func _training():
 		13: ok = c.get("missile", false)
 		14: ok = c.get("flare", false)
 		15: ok = c.get("next", false) or c.get("prev", false)
-		16: ok = c.get("assist", false) or (elapsed_step >= 2 and game.input.status != "tracking")
+		16: ok = bool(game.settings.get("mouse_aim", false)) and (absf(float(c.get("roll", 0.0))) > 0.18 or absf(float(c.get("pitch", 0.0))) > 0.18)
+		17: ok = c.get("assist", false) or (elapsed_step >= 2 and game.input.status != "tracking")
 	if not ok: return
 	stage += 1
 	elapsed_step = 0.0
@@ -7563,17 +7666,19 @@ func lesson_text(index: int) -> String:
 		"Missile: F / B.",
 		"Flares: C / Y.",
 		"Weapon: [ ] / D-pad.",
+		"Mouse aim: enable and move the cursor.",
 		"Assist: wait 2 sec / release stick."
 	]
 	var text: String = base[clampi(index, 0, base.size() - 1)]
-	if bool(game.settings.get("gestures", false)):
+	if bool(game.settings.get("gestures", false)) and index != 16:
 		var gesture := [
 			" Gesture: steady hand.", " Gesture: tilt wrist right.", " Gesture: tilt wrist left.",
 			" Gesture: lift hand.", " Gesture: lower hand.", " Gesture: move hand right.",
 			" Gesture: move hand left.", " Gesture: open hand.", " Gesture: make a fist.",
 			" Gesture: push hand forward.", " Gesture: thumbs-up.", " Gesture: pinch.",
 			" Gesture: second-hand fist.", " Gesture: V sign.", " Gesture: open second hand.",
-			" Gesture: swipe second hand.", " Gesture: rest both hands."
+			" Gesture: swipe second hand.", " Gesture: move off center.",
+			" Gesture: rest both hands."
 		]
 		text += gesture[clampi(index, 0, gesture.size() - 1)]
 	return text
@@ -7619,11 +7724,13 @@ extends RefCounted
 
 const SAVE_VERSION = 2
 const SAVE_STORE = preload("res://core/save_store.gd")
+const CAMPAIGN = preload("res://core/campaign.gd")
 const HANGAR = ["Kestrel","Wasp","Vector","Talon"]
 const COSTS = [0,350,750,1200]
 const STATS = [[1.0,1.0,1.0],[0.97,1.25,0.94],[1.18,1.08,1.0],[1.12,1.02,1.34]]
 const RANKS = ["Cadet","Pilot","Lieutenant","Captain","Major","Commander","Ace"]
-var data = {"xp":0,"credits":0,"owned":["Kestrel"],"selected":"Kestrel","upgrades":{"speed":0,"armor":0,"missiles":0,"flares":0},"cleared":[],"scores":[]}
+var data = {"xp":0,"credits":0,"owned":["Kestrel"],"selected":"Kestrel","upgrades":{"speed":0,"armor":0,"missiles":0,"flares":0},"cleared":[],"scores":[],"campaign":{}}
+var campaign = CAMPAIGN.new()
 var path = "user://pilot.json"
 var payout = [0,0]
 
@@ -7644,8 +7751,12 @@ func load_profile():
 		if typeof(v.get(key))==TYPE_ARRAY:
 			for x in v[key]:
 				if typeof(x) in [TYPE_INT,TYPE_FLOAT]: data[key].append(int(x))
+	if typeof(v.get("campaign")) == TYPE_DICTIONARY:
+		campaign.load_state(v.get("campaign"))
+		data.campaign = campaign.to_dict()
 
 func save():
+	data.campaign = campaign.to_dict()
 	return SAVE_STORE.write_json(path,data,SAVE_VERSION)
 
 func rank_name(): return RANKS[mini(6,int(data.xp/500))]
@@ -7703,7 +7814,7 @@ extends SceneTree
 # Run in isolation. Use actual mission, flight and squad code with a deterministic
 # flat world, silent effects and controlled hits. No pilot file is touched.
 var tuning
-var settings = {"difficulty":1}
+var settings = {"difficulty":1, "master":1.0, "sfx":1.0, "subtitles":true}
 var flight = preload("res://core/flight.gd").new()
 var squad = preload("res://core/squad.gd").new()
 var mission = preload("res://core/mission.gd").new()
@@ -7724,6 +7835,7 @@ var score = 0
 var finishes = 0
 var failures = 0
 var checks = 0
+var radio_lines = []
 
 func _initialize(): call_deferred("run")
 func level_of(_key): return 0
@@ -7731,6 +7843,9 @@ func make(_kind,_team): return Node3D.new()
 func height_at(_x,_z): return 18.0
 func animate(_model,_dt,_c,_gear,_power): return
 func play_event(_key): return
+func say_radio(line):
+	radio_lines.append(line)
+	check(line.length() <= 88 and not line.strip_edges().is_empty(), "radio line is concise")
 func enemy_attack(_unit,_victim): return
 func notify(_text): return
 func finish(win, reason):
@@ -7750,11 +7865,13 @@ func begin(id):
 	controls.clear()
 	score = 0
 	finishes = 0
+	radio_lines.clear()
 	squad.reset()
 	flight.reset()
 	mission.begin(id)
 	check(mission.id == id and mission.stage == 0, "mode reset %d" % id)
 	check(mission.annotate().length() <= 36 and mission.objective.length() <= 70, "display lengths %d" % id)
+	check(radio_lines.size() == (1 if id < 6 else 0), "radio opener %d" % id)
 	for m in mission.markers: check(typeof(m) == TYPE_VECTOR3, "marker type")
 
 func completed(expected):
@@ -7769,12 +7886,35 @@ func clear_contacts():
 func run():
 	tuning = JSON.parse_string(FileAccess.get_file_as_string("res://data/tuning.json"))
 	flight.cfg = tuning.flight
+	var radio_sound = preload("res://core/sound.gd").new()
+	radio_sound.game = self
+	radio_sound.say_radio("Flight control test.")
+	check(radio_sound.subtitle_line == "Flight control test." and radio_sound.subtitle_timer > 0, "radio cue appears as a subtitle")
+	settings.subtitles = false
+	radio_sound.say_radio("Hidden subtitle test.")
+	check(radio_sound.subtitle_line.is_empty(), "radio cue respects subtitle setting")
+	settings.subtitles = true
+	radio_sound.free()
 	root.add_child(squad)
 	squad.setup(self)
 	mission.setup(self)
 	begin(0)
 	mission.protected.hp = 0
 	completed(false)
+	begin(0)
+	mission.protected.pos = mission.protected.goal
+	mission.protected.hp = mission.protected.max_hp * 0.49
+	completed(false)
+	begin(0)
+	mission.protected.pos = mission.protected.goal
+	mission.protected.hp = mission.protected.max_hp * 0.5
+	completed(true)
+	begin(0)
+	mission.time = mission.limit * 0.48
+	mission.tick(0.0)
+	check(mission.stage == 1 and radio_lines.size() == 2, "escort hunter callout")
+	mission.tick(0.0)
+	check(radio_lines.size() == 2, "escort callout is one-shot")
 	begin(0)
 	for frame in 3600:
 		squad.tick(1.0 / 60.0)
@@ -7787,13 +7927,21 @@ func run():
 	begin(1)
 	flight.pos = mission.focus.pos + Vector3.UP * 200
 	mission.tick(0.1)
-	check("Press H" in mission.objective, "zone prompt")
+	check("Press H" in mission.objective and mission.stage == 1 and radio_lines.size() == 2, "zone prompt and radio callout")
+	mission.tick(0.1)
+	flight.pos = mission.focus.pos + Vector3.RIGHT * 1000
+	mission.tick(0.1)
+	flight.pos = mission.focus.pos + Vector3.UP * 200
+	mission.tick(0.1)
+	check(radio_lines.size() == 2, "drop-zone callout is one-shot")
 	mission.focus.hp = 0
 	completed(true)
 	begin(2)
 	check(mission.hostile_count() == 0 and mission.roster.size() == 3, "unidentified group")
 	mission.tick(4)
-	check(mission.hostile_count() == 3, "identification")
+	check(mission.hostile_count() == 3 and radio_lines.size() == 2, "identification and radio callout")
+	mission.tick(0.1)
+	check(radio_lines.size() == 2, "identification callout is one-shot")
 	clear_contacts()
 	completed(true)
 	begin(2)
@@ -7804,9 +7952,19 @@ func run():
 	mission.protected.hp = 0
 	completed(false)
 	begin(3)
+	mission.protected.hp = mission.protected.max_hp * 0.49
+	mission.time = mission.limit
+	completed(false)
+	begin(3)
+	mission.protected.hp = mission.protected.max_hp * 0.5
+	mission.time = mission.limit
+	completed(true)
+	begin(3)
 	clear_contacts()
 	mission.tick(0.2)
-	check(mission.wave == 2 and mission.hostile_count() == 3, "defense reinforcements")
+	check(mission.wave == 2 and mission.hostile_count() == 3 and radio_lines.size() == 2, "defense reinforcements and radio callout")
+	mission.tick(0.1)
+	check(radio_lines.size() == 2, "reinforcement callout is one-shot")
 	clear_contacts()
 	completed(true)
 	begin(4)
@@ -7817,6 +7975,7 @@ func run():
 		flight.pos = mission.markers[0]
 		mission.tick(0.016)
 		check(mission.stage == i + 1, "gate %d" % i)
+		if i == 0: check(radio_lines.size() == 2, "course milestone radio callout")
 	completed(true)
 	begin(5)
 	mission.tick(mission.limit + 1)
@@ -7827,9 +7986,9 @@ func run():
 	begin(5)
 	mission.focus.hp = mission.focus.max_hp * 0.4
 	mission.tick(0.1)
-	check("below half strength" in mission.objective, "carrier damage feedback")
+	check("below half strength" in mission.objective and radio_lines.size() == 2, "carrier damage feedback and radio callout")
 	mission.tick(0.1)
-	check(mission.feedback_stage == 1, "carrier damage feedback is one-shot")
+	check(mission.feedback_stage == 1 and radio_lines.size() == 2, "carrier damage feedback is one-shot")
 	mission.focus.hp = 0
 	completed(true)
 	begin(6)
@@ -7858,18 +8017,28 @@ func run():
 	var enabled_gestures = true
 	for lesson_index in mission.LESSON_COUNT:
 		var lesson_text: String = mission.lesson_text(lesson_index)
-		enabled_gestures = enabled_gestures and "GESTURE" in lesson_text.to_upper() and lesson_text.length() <= 70
+		var gesture_optional = lesson_index == 16 # Mouse aim is a cursor lesson, so it has no hand gesture hint.
+		enabled_gestures = enabled_gestures and (gesture_optional or "GESTURE" in lesson_text.to_upper()) and lesson_text.length() <= 70
 	check(enabled_gestures, "all enabled-gesture lessons remain concise")
 	settings.gestures = false
 	mission.tick(3.1)
 	check(mission.stage == 1, "keyboard start")
 	for cmd in [{"roll":1}, {"roll":-1}, {"pitch":1}, {"pitch":-1}, {"yaw":1}, {"yaw":-1},
 			{"throttle":1}, {"throttle":-1}, {"boost":true}, {"gear":true}, {"gun":true}, {"lock":true},
-			{"missile":true}, {"flare":true}, {"next":true}, {"assist":true}]:
+			{"missile":true}, {"flare":true}, {"next":true}]:
 		var before = mission.stage
 		controls = cmd
 		mission.tick(0.016)
 		check(mission.stage == before + 1 and mission.objective.length() <= 70, "lesson %s" % str(cmd))
+	check(mission.stage == 16 and "Mouse aim" in mission.objective, "mouse-aim lesson is explicit")
+	controls = {"roll":0.7}
+	mission.tick(0.016)
+	check(mission.stage == 16, "mouse-aim lesson requires its setting")
+	settings.mouse_aim = true
+	mission.tick(0.016)
+	check(mission.stage == 17 and "Assist" in mission.objective, "mouse-aim lesson accepts cursor steering")
+	controls.clear()
+	mission.tick(2.1)
 	completed(true)
 	print("Mission checks ", checks, ", failures = ", failures)
 	squad.queue_free()
@@ -8620,20 +8789,30 @@ func play_event(key):
 			started = true
 		else:
 			chatter_index += 1
-		if bool(game.settings.get("subtitles", true)):
-			subtitle_line = line
-			subtitle_timer = 5.8
-		else:
-			subtitle_line = ""
-			subtitle_timer = 0.0
-		if fx_gain() > 0.01 and voice != "" and not DisplayServer.tts_is_speaking():
-			speech_timer = 3.5
-			DisplayServer.tts_speak(line, voice, roundi(56 * fx_gain()), 0.93, 1.13)
-		chatter_timer = 29.0 + 4.0 * (chatter_index % 3)
+		say_radio(line)
+		return
 	if fx_gain() < 0.001 or not players.has(key): return
 	level(key, fx_gain() * GAIN[key])
 	if key in ["gun", "burst", "flare"]: players[key].pitch_scale = randf_range(0.92, 1.06)
 	players[key].play()
+
+func say_radio(line: String) -> void:
+	if line.strip_edges().is_empty(): return
+	started = true
+	cooldown.radio = maxf(cooldown.get("radio", 0.0), INTERVAL.radio)
+	chatter_timer = 29.0 + 4.0 * (chatter_index % 3)
+	if bool(game.settings.get("subtitles", true)) and game.state == "playing":
+		subtitle_line = line
+		subtitle_timer = 5.8
+	else:
+		subtitle_line = ""
+		subtitle_timer = 0.0
+	if fx_gain() > 0.01 and voice != "" and not DisplayServer.tts_is_speaking():
+		speech_timer = 3.5
+		DisplayServer.tts_speak(line, voice, roundi(56 * fx_gain()), 0.93, 1.13)
+	if fx_gain() > 0.001 and players.has("radio"):
+		level("radio", fx_gain() * GAIN["radio"])
+		players.radio.play()
 
 func tick(dt):
 	var active = game.state == "playing"
@@ -9139,6 +9318,136 @@ start "Skybreak" "build\Skybreak.exe"
 if errorlevel 1 pause
 ````
 
+### Skybreak/game/core/campaign.gd
+
+````gdscript
+extends RefCounted
+## Serializable story progression for the six fixed campaign sorties.
+## Only mission IDs, outcome codes, and boolean story flags are persisted.
+const MISSION_IDS = [0, 1, 2, 3, 4, 5]
+const FLAG_BY_MISSION = {
+	0: "lark_safe",
+	1: "relay_disabled",
+	2: "corridor_clear",
+	3: "northstar_secure",
+	4: "course_complete",
+	5: "leviathan_defeated"
+}
+const STORY_LINKS = [
+	"Lark's safe arrival gives Northstar the relay's last known location.",
+	"The disabled relay exposes the spoofed patrol traffic ahead.",
+	"Control can route the hostile formation away from Northstar.",
+	"Northstar's relief crew clears the channel for the low-level route.",
+	"The cleared route brings Kite within range of Leviathan.",
+	"The archipelago is secure."
+]
+const DEFAULT_STATE = {
+	"checkpoint": 0,
+	"checkpoint_stage": 0,
+	"active_mission": -1,
+	"outcomes": {},
+	"flags": {}
+}
+var state: Dictionary = DEFAULT_STATE.duplicate(true)
+
+func reset() -> void:
+	state = DEFAULT_STATE.duplicate(true)
+
+func load_state(value: Variant) -> void:
+	reset()
+	if typeof(value) != TYPE_DICTIONARY:
+		return
+	var checkpoint_value = value.get("checkpoint", 0)
+	if typeof(checkpoint_value) in [TYPE_INT, TYPE_FLOAT]:
+		state.checkpoint = clampi(int(checkpoint_value), 0, MISSION_IDS.size())
+	var stage_value = value.get("checkpoint_stage", 0)
+	if typeof(stage_value) in [TYPE_INT, TYPE_FLOAT]:
+		state.checkpoint_stage = maxi(0, int(stage_value))
+	var active_value = value.get("active_mission", -1)
+	if typeof(active_value) in [TYPE_INT, TYPE_FLOAT]:
+		var active = int(active_value)
+		if active in MISSION_IDS and active <= state.checkpoint:
+			state.active_mission = active
+	var outcomes_value = value.get("outcomes", {})
+	if typeof(outcomes_value) == TYPE_DICTIONARY:
+		for mission_id in MISSION_IDS:
+			var result = outcomes_value.get(str(mission_id), "")
+			if result in ["won", "failed"]:
+				state.outcomes[str(mission_id)] = result
+	var flags_value = value.get("flags", {})
+	if typeof(flags_value) == TYPE_DICTIONARY:
+		for mission_id in MISSION_IDS:
+			var flag_name: String = FLAG_BY_MISSION[mission_id]
+			if bool(flags_value.get(flag_name, false)):
+				state.flags[flag_name] = true
+
+func to_dict() -> Dictionary:
+	return state.duplicate(true)
+
+func is_story_mission(mission_id: int) -> bool:
+	return mission_id in MISSION_IDS
+
+func is_unlocked(mission_id: int) -> bool:
+	return is_story_mission(mission_id) and mission_id <= int(state.checkpoint)
+
+func resume_mission() -> int:
+	var active = int(state.active_mission)
+	if active in MISSION_IDS and active <= int(state.checkpoint):
+		return active
+	return mini(int(state.checkpoint), MISSION_IDS.size() - 1)
+
+func is_complete() -> bool:
+	return int(state.checkpoint) >= MISSION_IDS.size()
+
+func begin_sortie(mission_id: int) -> bool:
+	if not is_unlocked(mission_id):
+		return false
+	state.active_mission = mission_id
+	state.checkpoint_stage = 0
+	state.outcomes[str(mission_id)] = "in_progress"
+	return true
+
+func record_stage(mission_id: int, stage: int) -> bool:
+	if not is_story_mission(mission_id) or int(state.active_mission) != mission_id:
+		return false
+	var next_stage = maxi(0, int(stage))
+	if next_stage <= int(state.checkpoint_stage):
+		return false
+	state.checkpoint_stage = next_stage
+	return true
+
+func finish_sortie(mission_id: int, won: bool) -> bool:
+	if not is_story_mission(mission_id):
+		return false
+	var result = "won" if won else "failed"
+	state.outcomes[str(mission_id)] = result
+	if won:
+		state.flags[FLAG_BY_MISSION[mission_id]] = true
+		if mission_id == int(state.checkpoint):
+			state.checkpoint = mini(mission_id + 1, MISSION_IDS.size())
+		state.checkpoint_stage = 0
+		state.active_mission = -1
+	else:
+		state.active_mission = mission_id
+	return true
+
+func story_link_for(mission_id: int) -> String:
+	if not is_story_mission(mission_id):
+		return ""
+	if mission_id == 0:
+		return ""
+	var previous_flag: String = FLAG_BY_MISSION[mission_id - 1]
+	if bool(state.flags.get(previous_flag, false)):
+		return STORY_LINKS[mission_id - 1]
+	return ""
+````
+
+### Skybreak/game/core/campaign.gd.uid
+
+````text
+uid://buaciq3g5toas
+````
+
 ### Skybreak/game/core/save_store.gd
 
 ````gdscript
@@ -9269,6 +9578,48 @@ func measure():
 uid://d2agehu1l65ae
 ````
 
+### Skybreak/game/tests/campaign_test.gd
+
+````gdscript
+extends SceneTree
+
+var failures := 0
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL ", label)
+
+func _initialize() -> void:
+	var Campaign = preload("res://core/campaign.gd")
+	var campaign = Campaign.new()
+	check(campaign.resume_mission() == 0, "fresh campaign resumes first mission")
+	check(campaign.is_unlocked(0) and not campaign.is_unlocked(1), "only first mission unlocked")
+	check(campaign.begin_sortie(0), "start first mission")
+	check(campaign.to_dict()["active_mission"] == 0, "active mission checkpoint")
+	check(campaign.record_stage(0, 1), "record sortie stage")
+	check(campaign.to_dict()["checkpoint_stage"] == 1, "stage checkpoint persists in memory")
+	check(campaign.finish_sortie(0, false), "record failed sortie")
+	check(campaign.resume_mission() == 0 and not campaign.is_unlocked(1), "failed sortie stays available")
+	check(campaign.finish_sortie(0, true), "record successful sortie")
+	check(campaign.is_unlocked(1) and campaign.resume_mission() == 1, "success unlocks next mission")
+	check(campaign.story_link_for(1).contains("Lark"), "story link follows prior outcome")
+	var persisted = campaign.to_dict()
+	var restored = Campaign.new()
+	restored.load_state(persisted)
+	check(restored.is_unlocked(1) and restored.to_dict()["flags"].get("lark_safe", false), "checkpoint restores flags")
+	restored.load_state({"checkpoint": 99, "active_mission": 5, "outcomes": {"5": "won"}, "flags": {"leviathan_defeated": true}})
+	check(restored.is_complete() and restored.resume_mission() == 5, "completed campaign clamps restore")
+	print("Campaign checks complete, failures = ", failures)
+	quit(failures)
+````
+
+### Skybreak/game/tests/campaign_test.gd.uid
+
+````text
+uid://hftx57rp2sa7
+````
+
 ### Skybreak/game/tests/graphics_test.gd
 
 ````gdscript
@@ -9321,6 +9672,8 @@ func _initialize():
 	input.settings={"dead_zone":0.2,"response_curve":2.0}
 	input.bindings=input.DEFAULT_BINDINGS.duplicate(true)
 	check(input.bindings.pad_axes.pitch==[JOY_AXIS_LEFT_Y,-1.0],"left stick up commands nose up by default")
+	check(input.bindings.system_keys.wing_attack==KEY_F5 and input.bindings.system_keys.wing_cover==KEY_F6,"wingman orders have distinct keyboard defaults")
+	check(input.bindings.system_pad.wing_attack==JOY_BUTTON_LEFT_STICK and input.bindings.system_pad.wing_cover==JOY_BUTTON_RIGHT_STICK,"wingman orders have distinct gamepad defaults")
 	check(is_equal_approx(input.shape_axis(0.1),0.0),"controller axis stays inside the dead zone")
 	check(is_equal_approx(input.shape_axis(0.6),0.25),"response curve applies after dead zone")
 	check(is_equal_approx(input.shape_axis(-0.6),-0.25),"response curve preserves negative direction")
@@ -9348,7 +9701,11 @@ func _initialize():
 	var pad_event=InputEventJoypadButton.new()
 	pad_event.pressed=true
 	pad_event.button_index=JOY_BUTTON_Y
-	check(input.matches_system_action("camera",pad_event),"configured gamepad shortcut matches event")
+	check(input.matches_system_action("camera",pad_event),"configured gamepad system shortcut matches event")
+	key_event.physical_keycode=KEY_F5
+	check(input.matches_system_action("wing_attack",key_event),"wingman attack keyboard shortcut matches")
+	pad_event.button_index=JOY_BUTTON_RIGHT_STICK
+	check(input.matches_system_action("wing_cover",pad_event),"wingman cover gamepad shortcut matches")
 
 	var saved=JSON.parse_string(JSON.stringify({"bindings":input.bindings})).bindings
 	var restored=preload("res://core/input.gd").new()
@@ -9356,6 +9713,7 @@ func _initialize():
 	restored.bindings=restored.DEFAULT_BINDINGS.duplicate(true)
 	restored.merge_bindings(saved)
 	check(restored.bindings.system_keys.pause==KEY_O and restored.bindings.system_pad.camera==JOY_BUTTON_Y,"binding schema survives JSON save and reload")
+	check(restored.bindings.system_keys.wing_attack==KEY_F5 and restored.bindings.system_pad.wing_cover==JOY_BUTTON_RIGHT_STICK,"wingman order defaults survive JSON save and reload")
 	check(restored.bindings.keyboard_axes.pitch==[KEY_UP,KEY_DOWN],"saved axis binding survives JSON reload")
 	check(restored.bindings.keyboard_actions.missile==KEY_F,"missing saved fields retain defaults")
 	print("Input checks complete, checks = ",checks,", failures = ",failures)
@@ -9613,6 +9971,155 @@ func run():
 uid://d0ujn4ftsxjfq
 ````
 
+### Skybreak/game/tests/soak.gd
+
+````gdscript
+extends SceneTree
+
+## Run a real-time gameplay soak. Defaults to one hour. Short validation runs can
+## pass `-- --seconds=5`, or set SKYBREAK_SOAK_SECONDS for the same override.
+const SAVE_STORE = preload("res://core/save_store.gd")
+const SAVE_PATH = "user://skybreak-soak-profile.json"
+class PhysicsActionRunner extends Node:
+	var pending_action: Callable
+	func _physics_process(_delta: float) -> void:
+		if not pending_action.is_valid(): return
+		var action = pending_action
+		pending_action = Callable()
+		action.call()
+var game
+var runner
+var failures = 0
+var checks = 0
+var save_checks = 0
+var baseline_memory = 0.0
+var peak_memory = 0.0
+var baseline_objects = 0
+var peak_objects = 0
+var started_ms = 0
+var duration_seconds = 3600.0
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		failures += 1
+		push_error("Soak check failed: " + message)
+
+func requested_duration() -> float:
+	var env_value = OS.get_environment("SKYBREAK_SOAK_SECONDS")
+	if not env_value.is_empty() and env_value.is_valid_float():
+		return maxf(1.0, env_value.to_float())
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--seconds="):
+			var value = arg.get_slice("=", 1)
+			if value.is_valid_float():
+				return maxf(1.0, value.to_float())
+	return 3600.0
+
+func clear_probe_files() -> void:
+	for suffix in ["", ".bak", ".tmp"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH + suffix))
+
+func memory_mib() -> float:
+	return float(Performance.get_monitor(Performance.MEMORY_STATIC)) / 1048576.0
+
+func checkpoint_save() -> void:
+	save_checks += 1
+	var payload = {"sequence": save_checks, "credits": 125 + save_checks, "mission": game.mission.id}
+	var wrote = SAVE_STORE.write_json(SAVE_PATH, payload, 2)
+	var current = SAVE_STORE.read_json(SAVE_PATH, 2)
+	check(wrote and current.found and not current.recovered, "profile probe writes and reads")
+	check(int(current.data.get("sequence", -1)) == save_checks, "profile probe preserves the newest sequence")
+	if save_checks > 1:
+		var previous = SAVE_STORE.read_json(SAVE_PATH + ".bak", 2)
+		check(previous.found and int(previous.data.get("sequence", -1)) == save_checks - 1, "profile probe retains the previous-good backup")
+
+func sample_runtime(elapsed: float) -> void:
+	var mem = memory_mib()
+	var objects = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	if peak_memory < mem: peak_memory = mem
+	if peak_objects < objects: peak_objects = objects
+	check(mem > 0.0 and is_finite(mem), "memory monitor stays valid")
+	check(game.flight.pos.is_finite() and game.flight.basis.is_finite(), "flight transform stays finite")
+	check(game.camera.global_transform.is_finite(), "camera transform stays finite")
+	check(game.mission.id >= 0 and game.mission.id <= 7, "mission state stays in range")
+	print("SOAK elapsed=%.1f/%.1fs mission=%d state=%s memory=%.1fMiB objects=%d" % [elapsed, duration_seconds, game.mission.id, game.state, mem, objects])
+
+func stress_scene(mission_id: int) -> void:
+	game.start(mission_id)
+	var wingman = game.squad.spawn("Wasp", 1, game.flight.pos + Vector3(-90, 15, 50))
+	var hostile = game.squad.spawn("Talon", 0, game.flight.pos + Vector3(0, 35, -950))
+	game.squad.issue_wingman_order("attack" if mission_id % 2 == 0 else "cover")
+	game.squad.target = hostile
+	game.effects.flare(game.flight.pos + Vector3.UP * 3.0, game.flight.basis)
+	game.effects.explode(game.flight.pos + Vector3(30, 18, -120), "aircraft", 0.7)
+	check(wingman.hp > 0.0 and hostile.hp > 0.0 and game.state == "playing", "stress scene initializes")
+
+func run_in_physics(action: Callable) -> void:
+	runner.pending_action = action
+	while runner.pending_action.is_valid():
+		await physics_frame
+
+func run() -> void:
+	duration_seconds = requested_duration()
+	clear_probe_files()
+	game = load("res://main.tscn").instantiate()
+	game.testing = true
+	game.settings.master = 0.0
+	game.settings.gestures = false
+	game.settings.mouse_aim = false
+	game.pilot.path = SAVE_PATH
+	root.add_child(game)
+	await process_frame
+	check(game.state == "menu" and is_instance_valid(game.player), "game starts at the menu")
+	runner = PhysicsActionRunner.new()
+	root.add_child(runner)
+	await run_in_physics(Callable(self, "stress_scene").bind(0))
+	baseline_memory = memory_mib()
+	peak_memory = baseline_memory
+	baseline_objects = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	peak_objects = baseline_objects
+	started_ms = Time.get_ticks_msec()
+	var next_sample = 10.0
+	var next_save = 60.0
+	var next_scene = 45.0
+	var scene_index = 1
+	var last_report = 0.0
+	while true:
+		await process_frame
+		var elapsed = float(Time.get_ticks_msec() - started_ms) / 1000.0
+		if elapsed >= duration_seconds: break
+		if elapsed >= next_sample:
+			sample_runtime(elapsed)
+			next_sample += 10.0
+		if elapsed >= next_save:
+			checkpoint_save()
+			next_save += 60.0
+		if elapsed >= next_scene:
+			await run_in_physics(Callable(self, "stress_scene").bind(scene_index % 8))
+			scene_index += 1
+			next_scene += 45.0
+		if elapsed - last_report >= 300.0:
+			print("SOAK progress %.1f minutes, peak memory %.1f MiB, peak objects %d" % [elapsed / 60.0, peak_memory, peak_objects])
+			last_report = elapsed
+	checkpoint_save()
+	check(game.flight.pos.is_finite() and game.camera.global_transform.is_finite(), "final transforms stay finite")
+	var final_memory = memory_mib()
+	var final_objects = int(Performance.get_monitor(Performance.OBJECT_COUNT))
+	print("SOAK complete duration=%.1fs checks=%d failures=%d saves=%d memory=%.1f/%.1f/%.1fMiB objects=%d/%d/%d" % [duration_seconds, checks, failures, save_checks, baseline_memory, peak_memory, final_memory, baseline_objects, peak_objects, final_objects])
+	clear_probe_files()
+	game.shutdown(1 if failures > 0 else 0)
+````
+
+### Skybreak/game/tests/soak.gd.uid
+
+````text
+uid://cqmna4m234qdr
+````
+
 ### Skybreak/game/tests/training.gd
 
 ````gdscript
@@ -9633,6 +10140,12 @@ func send_key(code, pressed):
 	event.pressed=pressed
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
+func send_mouse_motion(position):
+	var event=InputEventMouseMotion.new()
+	event.position=position
+	event.global_position=position
+	g.controls={"roll":0.0,"pitch":0.0}
+	g.apply_mouse_aim(event.position)
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.testing=true
@@ -9650,6 +10163,7 @@ func run():
 	var times=[]
 	var last=Time.get_ticks_usec()
 	var count=0
+	var mouse_done=false
 	while g.state=="playing" and Time.get_ticks_msec()-start<18000:
 		await process_frame
 		var stamp=Time.get_ticks_usec()
@@ -9662,9 +10176,26 @@ func run():
 			send_key(code,false)
 			count+=1
 			check(g.mission.stage==count+1,"Exercise input "+str(count))
-	check(g.state=="result" and g.mission.won and g.mission.stage==17,"Flight School completion")
+		elif g.mission.stage==16 and count==taps.size() and not mouse_done:
+			mouse_done=true
+			var size=g.get_viewport().get_visible_rect().size
+			g.settings.mouse_aim=true
+			send_mouse_motion(size*0.5)
+			g.mission.tick(0.0)
+			check(g.mission.stage==16 and absf(g.controls.roll)<0.18 and absf(g.controls.pitch)<0.18,"Centered mouse does not complete the lesson")
+			g.controls={"roll":0.5,"pitch":-0.25}
+			g.apply_mouse_aim(Vector2(20000,20000))
+			check(is_equal_approx(g.controls.roll,0.5) and is_equal_approx(g.controls.pitch,-0.25),"Out-of-bounds mouse preserves keyboard axes")
+			send_mouse_motion(Vector2(20000,20000))
+			g.mission.tick(0.0)
+			check(g.mission.stage==16 and absf(g.controls.roll)<0.18 and absf(g.controls.pitch)<0.18,"Out-of-bounds mouse is ignored")
+			send_mouse_motion(size*Vector2(0.72,0.40))
+			check(g.controls.roll>0.18,"Off-center mouse steers the aircraft")
+			g.mission.tick(0.016)
+			check(g.mission.stage==17,"Mouse aim exercise input")
+	check(g.state=="result" and g.mission.won and g.mission.stage==18,"Flight School completion")
 	check(g.combat.score>=425,"Exercise score")
-	print("Flight School ",g.mission.stage,"/17 | ",g.combat.score," points | failures ",failures)
+	print("Flight School ",g.mission.stage,"/18 | ",g.combat.score," points | failures ",failures)
 	if times.size()>20:
 		times.sort()
 		print("Training frames, including key waits ",times.size()," median ms ",times[times.size()/2]," p95 ms ",times[int(.95*times.size())])
@@ -9732,6 +10263,69 @@ func run():
 
 ````text
 uid://cnj2xql1ybdfb
+````
+
+### Skybreak/game/tests/wingman_command_test.gd
+
+````gdscript
+extends SceneTree
+
+var game
+var checks=0
+var failures=0
+
+func _initialize(): run.call_deferred()
+
+func check(value,label):
+	checks+=1
+	if not value:
+		failures+=1
+		printerr("FAIL ",label)
+
+func send_key(code):
+	var event=InputEventKey.new()
+	event.keycode=code
+	event.physical_keycode=code
+	event.pressed=true
+	game._input(event)
+
+func send_pad(button_id):
+	var event=InputEventJoypadButton.new()
+	event.button_index=button_id
+	event.pressed=true
+	game._input(event)
+
+func run():
+	game=load("res://main.tscn").instantiate()
+	game.testing=true
+	game.settings.master=0.0
+	root.add_child(game)
+	await process_frame
+	game.start(0)
+	var wingman={}
+	for unit in game.squad.units:
+		if unit.team==1 and unit.role=="fighter": wingman=unit
+	check(not wingman.is_empty() and game.squad.has_wingmen(),"Campaign mission with Kite exposes a commandable wingman")
+	check(wingman.get("command","")=="attack","Wingman starts in the default attack order")
+	send_key(KEY_F6)
+	check(game.squad.wingman_order=="cover" and wingman.command=="cover","Keyboard changes the wingman order to cover")
+	send_pad(JOY_BUTTON_LEFT_STICK)
+	check(game.squad.wingman_order=="attack" and wingman.command=="attack","Gamepad changes the wingman order back to attack")
+	game.start(1)
+	check(not game.squad.has_wingmen(),"Mission without an active wingman reports no available wingman")
+	send_key(KEY_F6)
+	check(game.squad.wingman_order=="attack" and game.notice=="No wingman available","Order request without a wingman is safe and reported")
+	print("Wingman command checks complete, checks = ",checks,", failures = ",failures)
+	game.squad.reset()
+	game.queue_free()
+	for _i in 5: await process_frame
+	quit(failures)
+````
+
+### Skybreak/game/tests/wingman_command_test.gd.uid
+
+````text
+uid://dblefq7jj38vi
 ````
 
 ### Skybreak/Play Skybreak.cmd
@@ -9807,7 +10401,7 @@ START = ['README.md', 'requirements.txt', 'Play Skybreak.cmd', 'Fly with hands.c
          'build/Skybreak.exe', '.gitignore']
 LANGUAGES = {'.gd': 'gdscript', '.gdshader': 'glsl', '.godot': 'ini', '.cfg': 'ini',
              '.tscn': 'ini', '.py': 'python', '.ps1': 'powershell', '.cmd': 'bat',
-             '.json': 'json', '.svg': 'xml', '.import': 'ini', '.uid': 'text'}
+             '.json': 'json', '.svg': 'xml', '.import': 'ini', '.uid': 'text', '.nsi': 'nsis'}
 GROUPS = ['Hands', 'Client', 'Flight', 'Aircraft', 'Archipelago', 'Combat', 'Squadrons',
           'Interface', 'Missions and progression', 'Sound', 'Rendering', 'Release and tests']
 
@@ -9888,6 +10482,99 @@ if __name__ == '__main__':
     package()
 ````
 
+### Skybreak/tools/SkybreakInstaller.nsi
+
+````nsis
+Unicode true
+RequestExecutionLevel user
+
+!include "MUI2.nsh"
+!define MUI_ICON "..\game\icon.ico"
+!define MUI_UNICON "..\game\icon.ico"
+!define PRODUCT_NAME "Skybreak"
+!define PRODUCT_VERSION "1.1.0"
+!define PRODUCT_KEY "Software\Skybreak"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Skybreak"
+
+Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+OutFile "..\build\Skybreak-Setup.exe"
+VIProductVersion "1.1.0.0"
+VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
+VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey "FileVersion" "1.1.0.0"
+VIAddVersionKey "FileDescription" "Skybreak Windows Installer"
+VIAddVersionKey "LegalCopyright" "Made by GPT 6.3 Astra xhigh"
+InstallDir "$LOCALAPPDATA\Programs\Skybreak"
+InstallDirRegKey HKCU "${PRODUCT_KEY}" "InstallDir"
+ShowInstDetails show
+ShowUnInstDetails show
+SetCompressor /SOLID lzma
+SetDatablockOptimize on
+
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Skybreak.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Skybreak"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "English"
+
+Section "Skybreak" SEC_GAME
+  SectionIn RO
+  SetOutPath "$INSTDIR"
+  File "..\build\Skybreak.exe"
+  File "..\docs\Installed-Guide.txt"
+
+  CreateDirectory "$INSTDIR\docs"
+  SetOutPath "$INSTDIR\docs"
+  File "..\docs\Third-Party-Notices.txt"
+  File "..\docs\Godot-LICENSE.txt"
+  File "..\docs\Godot-COPYRIGHT.txt"
+  File "..\game\fonts\Barlow-OFL.txt"
+  File "..\game\fonts\Body-OFL.txt"
+  File "..\game\fonts\Mono-OFL.txt"
+
+  CreateDirectory "$SMPROGRAMS\Skybreak"
+  CreateShortcut "$SMPROGRAMS\Skybreak\Skybreak.lnk" "$INSTDIR\Skybreak.exe" "" "$INSTDIR\Skybreak.exe" 0
+  CreateShortcut "$SMPROGRAMS\Skybreak\Getting started.lnk" "$INSTDIR\Installed-Guide.txt"
+  CreateShortcut "$SMPROGRAMS\Skybreak\Uninstall Skybreak.lnk" "$INSTDIR\Uninstall.exe"
+
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  WriteRegStr HKCU "${PRODUCT_KEY}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Skybreak"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Skybreak project"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+SectionEnd
+
+Section "Uninstall"
+  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  DeleteRegKey HKCU "${PRODUCT_KEY}"
+  Delete "$SMPROGRAMS\Skybreak\Skybreak.lnk"
+  Delete "$SMPROGRAMS\Skybreak\Getting started.lnk"
+  Delete "$SMPROGRAMS\Skybreak\Uninstall Skybreak.lnk"
+  RMDir "$SMPROGRAMS\Skybreak"
+  Delete "$INSTDIR\docs\Third-Party-Notices.txt"
+  Delete "$INSTDIR\docs\Godot-LICENSE.txt"
+  Delete "$INSTDIR\docs\Godot-COPYRIGHT.txt"
+  Delete "$INSTDIR\docs\Barlow-OFL.txt"
+  Delete "$INSTDIR\docs\Body-OFL.txt"
+  Delete "$INSTDIR\docs\Mono-OFL.txt"
+  RMDir "$INSTDIR\docs"
+  Delete "$INSTDIR\Installed-Guide.txt"
+  Delete "$INSTDIR\Skybreak.exe"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+SectionEnd
+````
+
 ### Skybreak/tools/verify.ps1
 
 ````powershell
@@ -9912,7 +10599,7 @@ try {
         }
         Write-Host $File (Get-Content -LiteralPath $log -Tail 1)
     }
-    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/graphics_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/mission_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
+    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/wingman_command_test.gd','tests/graphics_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/campaign_test.gd','tests/mission_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
         Invoke-FlightTest $case
     }
     if ($Graphics) { Invoke-FlightTest 'tests/smoke.gd' -Render }

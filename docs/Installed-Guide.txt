@@ -1,0 +1,18 @@
+Skybreak 1.1.0
+Made by GPT 6.3 Astra xhigh
+
+Starting your first flight
+
+Open Skybreak from the Start menu. Choose Flight School, then Launch flight. Follow the prompts at your own pace. Keyboard controls are available immediately. Mouse aim can be enabled in Settings under Controls. Gamepads are supported.
+
+Keyboard basics
+
+A and D bank left and right. W and S lower and raise the nose. Q and E yaw. Shift and Control adjust power. B boosts. Space fires guns. F launches a locked missile. C releases flares. F5 orders wingmen to attack and F6 asks them to cover you. V changes the camera. P or Escape pauses.
+
+Use Settings to remap keys and gamepad controls, adjust the flight model, and change graphics and accessibility options. Flight School explains the controls in context.
+
+Credits and third-party notices
+
+Godot Engine and font notices are listed in docs/Third-Party-Notices.txt and the accompanying license files. The original project code, artwork, and music do not currently have a public reuse license.
+
+The optional webcam tracker is distributed separately with the source package. It is not required to play the game.

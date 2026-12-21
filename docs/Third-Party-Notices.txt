@@ -1,0 +1,27 @@
+Skybreak 1.1.0 third-party notices
+
+Project attribution
+
+Made by GPT 6.3 Astra xhigh.
+
+Godot Engine
+
+Godot Engine is distributed under the MIT license. The complete license text is in Godot-LICENSE.txt. Copyright notices for included components are in Godot-COPYRIGHT.txt.
+
+Barlow
+
+Barlow Condensed Bold Italic and Barlow SemiBold are from the Barlow font family, copyright 2017 the Barlow Project Authors. They are distributed under the SIL Open Font License 1.1. The complete notices are in Barlow-OFL.txt and Body-OFL.txt.
+
+IBM Plex
+
+IBM Plex Mono Medium is from IBM Plex by IBM and is distributed under the SIL Open Font License 1.1. The complete notice is in Mono-OFL.txt.
+
+Poly Haven skies
+
+Kloppenheim 06 Pure Sky and Kloofendal 48d Partly Cloudy Pure Sky are by Greg Zaal and are released as CC0. The source project records these in docs/Assets.md.
+
+Project originals
+
+The aircraft, game code, procedural scenery, interface, effects, and audio were made for this project. They do not currently have a public reuse license. This notice does not provide reuse terms for those original works.
+
+For the optional webcam tracker and its model notices, use the separate source distribution. The tracker is not part of this installer.

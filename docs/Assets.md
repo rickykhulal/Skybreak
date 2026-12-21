@@ -17,7 +17,7 @@ All art, sound, fonts, two source HDRs and the tracker model are included in the
 | Airfield, town, base and trees | [Scenery](../game/world/scenery.gd) | Project originals | game/world/scenery.gd, runtime MultiMesh batches |
 | Water, clouds, sky, land and structures | [Environment code](../game/world/islands.gd) | Project originals | game/world/sea.gdshader, cloud.gdshader, sky.gdshader, land.gdshader and structures.gdshader |
 | Flight instruments, map and crest | [UI](../game/ui/ink.gd) and [HUD](../game/ui/hud.gd) | Project originals | game/ui, native vector drawing and an in-memory chart generated from terrain |
-| Launcher icon and screen effects | [Icon](../game/icon.svg) and [post shader](../game/ui/post.gdshader) | Project originals | game/icon.svg at 128 × 128, game/ui/post.gdshader compiled by Godot |
+| Launcher icon and screen effects | [Icon](../game/icon.svg) and [post shader](../game/ui/post.gdshader) | Project originals | game/icon.svg at 128 × 128 with a Windows icon copy in game/icon.ico, game/ui/post.gdshader compiled by Godot |
 | Barlow Condensed Bold Italic | [Barlow](https://github.com/jpt/barlow) | [SIL OFL 1.1](../game/fonts/Barlow-OFL.txt) | game/fonts/Display.ttf, dynamic font, grayscale antialiasing |
 | Barlow SemiBold | [Barlow](https://github.com/jpt/barlow) | [SIL OFL 1.1](../game/fonts/Body-OFL.txt) | game/fonts/Body.ttf, same settings |
 | IBM Plex Mono Medium | [IBM Plex](https://github.com/IBM/plex) | [SIL OFL 1.1](../game/fonts/Mono-OFL.txt) | game/fonts/Mono.ttf, same settings |

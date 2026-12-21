@@ -12,7 +12,7 @@ START = ['README.md', 'requirements.txt', 'Play Skybreak.cmd', 'Fly with hands.c
          'build/Skybreak.exe', '.gitignore']
 LANGUAGES = {'.gd': 'gdscript', '.gdshader': 'glsl', '.godot': 'ini', '.cfg': 'ini',
              '.tscn': 'ini', '.py': 'python', '.ps1': 'powershell', '.cmd': 'bat',
-             '.json': 'json', '.svg': 'xml', '.import': 'ini', '.uid': 'text'}
+             '.json': 'json', '.svg': 'xml', '.import': 'ini', '.uid': 'text', '.nsi': 'nsis'}
 GROUPS = ['Hands', 'Client', 'Flight', 'Aircraft', 'Archipelago', 'Combat', 'Squadrons',
           'Interface', 'Missions and progression', 'Sound', 'Rendering', 'Release and tests']
 
