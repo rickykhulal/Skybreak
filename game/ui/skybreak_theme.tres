@@ -1,0 +1,251 @@
+[gd_resource type="Theme" load_steps=15 format=3]
+
+[ext_resource type="FontFile" path="res://fonts/Body.ttf" id="1_body"]
+[ext_resource type="FontFile" path="res://fonts/Display.ttf" id="2_display"]
+[ext_resource type="FontFile" path="res://fonts/Mono.ttf" id="3_mono"]
+
+[sub_resource type="StyleBoxFlat" id="ButtonNormal"]
+bg_color = Color(0.043, 0.09, 0.137, 0.97)
+border_color = Color(0.28, 0.45, 0.54, 0.46)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="ButtonHover"]
+bg_color = Color(0.08, 0.16, 0.21, 0.99)
+border_color = Color(0.47, 0.92, 0.84, 0.8)
+border_width_left = 2
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="ButtonPressed"]
+bg_color = Color(1.0, 0.7, 0.22, 1.0)
+border_color = Color(1.0, 0.78, 0.38, 1.0)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="FocusOutline"]
+bg_color = Color(0, 0, 0, 0)
+border_color = Color(0.47, 0.92, 0.84, 1.0)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 3.0
+content_margin_top = 3.0
+content_margin_right = 3.0
+content_margin_bottom = 3.0
+
+[sub_resource type="StyleBoxFlat" id="InputNormal"]
+bg_color = Color(0.018, 0.043, 0.067, 1.0)
+border_color = Color(0.31, 0.45, 0.53, 0.8)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+content_margin_left = 10.0
+content_margin_top = 8.0
+content_margin_right = 10.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="InputFocus"]
+bg_color = Color(0.018, 0.043, 0.067, 1.0)
+border_color = Color(0.47, 0.92, 0.84, 1.0)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+content_margin_left = 10.0
+content_margin_top = 8.0
+content_margin_right = 10.0
+content_margin_bottom = 8.0
+
+[sub_resource type="StyleBoxFlat" id="PanelSurface"]
+bg_color = Color(0.027, 0.065, 0.1, 0.96)
+border_color = Color(0.27, 0.43, 0.52, 0.55)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+content_margin_left = 16.0
+content_margin_top = 12.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+
+[sub_resource type="StyleBoxFlat" id="SliderTrack"]
+bg_color = Color(0.12, 0.2, 0.25, 1.0)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+content_margin_left = 1.0
+content_margin_top = 2.0
+content_margin_right = 1.0
+content_margin_bottom = 2.0
+
+[sub_resource type="StyleBoxFlat" id="SliderFill"]
+bg_color = Color(0.47, 0.92, 0.84, 1.0)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+content_margin_left = 1.0
+content_margin_top = 2.0
+content_margin_right = 1.0
+content_margin_bottom = 2.0
+
+[sub_resource type="StyleBoxFlat" id="ProgressBackground"]
+bg_color = Color(0.04, 0.1, 0.14, 1.0)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[sub_resource type="StyleBoxFlat" id="ProgressFill"]
+bg_color = Color(0.47, 0.92, 0.84, 1.0)
+corner_radius_top_left = 3
+corner_radius_top_right = 3
+corner_radius_bottom_right = 3
+corner_radius_bottom_left = 3
+
+[resource]
+default_font = ExtResource("1_body")
+default_font_size = 18
+
+Button/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+Button/colors/font_hover_color = Color(0.976, 0.984, 0.996, 1)
+Button/colors/font_pressed_color = Color(0.043, 0.09, 0.137, 1)
+Button/colors/font_disabled_color = Color(0.51, 0.59, 0.64, 0.68)
+Button/colors/font_focus_color = Color(0.976, 0.984, 0.996, 1)
+Button/fonts/font = ExtResource("1_body")
+Button/font_sizes/font_size = 19
+Button/styles/normal = SubResource("ButtonNormal")
+Button/styles/hover = SubResource("ButtonHover")
+Button/styles/pressed = SubResource("ButtonPressed")
+Button/styles/hover_pressed = SubResource("ButtonPressed")
+Button/styles/disabled = SubResource("ButtonNormal")
+Button/styles/focus = SubResource("FocusOutline")
+
+Label/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+Label/fonts/font = ExtResource("1_body")
+Label/font_sizes/font_size = 18
+
+RichTextLabel/colors/default_color = Color(0.976, 0.984, 0.996, 1)
+RichTextLabel/fonts/normal_font = ExtResource("1_body")
+RichTextLabel/fonts/bold_font = ExtResource("1_body")
+RichTextLabel/font_sizes/normal_font_size = 18
+
+LineEdit/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+LineEdit/colors/font_placeholder_color = Color(0.7, 0.77, 0.82, 0.68)
+LineEdit/colors/caret_color = Color(0.47, 0.92, 0.84, 1)
+LineEdit/colors/selection_color = Color(0.47, 0.92, 0.84, 0.28)
+LineEdit/fonts/font = ExtResource("1_body")
+LineEdit/font_sizes/font_size = 18
+LineEdit/styles/normal = SubResource("InputNormal")
+LineEdit/styles/focus = SubResource("InputFocus")
+LineEdit/styles/read_only = SubResource("InputNormal")
+LineEdit/styles/caret = SubResource("InputFocus")
+
+TextEdit/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+TextEdit/colors/caret_color = Color(0.47, 0.92, 0.84, 1)
+TextEdit/colors/selection_color = Color(0.47, 0.92, 0.84, 0.28)
+TextEdit/fonts/font = ExtResource("1_body")
+TextEdit/font_sizes/font_size = 18
+TextEdit/styles/normal = SubResource("InputNormal")
+TextEdit/styles/focus = SubResource("InputFocus")
+
+OptionButton/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+OptionButton/colors/font_hover_color = Color(0.976, 0.984, 0.996, 1)
+OptionButton/colors/font_pressed_color = Color(0.043, 0.09, 0.137, 1)
+OptionButton/colors/font_disabled_color = Color(0.51, 0.59, 0.64, 0.68)
+OptionButton/fonts/font = ExtResource("1_body")
+OptionButton/font_sizes/font_size = 18
+OptionButton/styles/normal = SubResource("ButtonNormal")
+OptionButton/styles/hover = SubResource("ButtonHover")
+OptionButton/styles/pressed = SubResource("ButtonPressed")
+OptionButton/styles/disabled = SubResource("ButtonNormal")
+OptionButton/styles/focus = SubResource("FocusOutline")
+
+CheckBox/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+CheckBox/colors/font_hover_color = Color(0.47, 0.92, 0.84, 1)
+CheckBox/colors/font_pressed_color = Color(1, 0.7, 0.22, 1)
+CheckBox/colors/font_disabled_color = Color(0.51, 0.59, 0.64, 0.68)
+CheckBox/fonts/font = ExtResource("1_body")
+CheckBox/font_sizes/font_size = 18
+CheckBox/styles/focus = SubResource("FocusOutline")
+
+CheckButton/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+CheckButton/colors/font_hover_color = Color(0.47, 0.92, 0.84, 1)
+CheckButton/colors/font_pressed_color = Color(1, 0.7, 0.22, 1)
+CheckButton/colors/font_disabled_color = Color(0.51, 0.59, 0.64, 0.68)
+CheckButton/fonts/font = ExtResource("1_body")
+CheckButton/font_sizes/font_size = 18
+CheckButton/styles/focus = SubResource("FocusOutline")
+
+HSlider/styles/slider = SubResource("SliderTrack")
+HSlider/styles/grabber_area = SubResource("SliderFill")
+HSlider/styles/grabber_area_highlight = SubResource("SliderFill")
+VSlider/styles/slider = SubResource("SliderTrack")
+VSlider/styles/grabber_area = SubResource("SliderFill")
+VSlider/styles/grabber_area_highlight = SubResource("SliderFill")
+ProgressBar/styles/background = SubResource("ProgressBackground")
+ProgressBar/styles/fill = SubResource("ProgressFill")
+
+Panel/styles/panel = SubResource("PanelSurface")
+PanelContainer/styles/panel = SubResource("PanelSurface")
+PopupPanel/styles/panel = SubResource("PanelSurface")
+TooltipPanel/styles/panel = SubResource("PanelSurface")
+TooltipLabel/colors/font_color = Color(0.976, 0.984, 0.996, 1)
+TooltipLabel/fonts/font = ExtResource("3_mono")
+TooltipLabel/font_sizes/font_size = 14
+
+Heading/base_type = "Label"
+Heading/fonts/font = ExtResource("2_display")
+Heading/font_sizes/font_size = 42
+Microcopy/base_type = "Label"
+Microcopy/fonts/font = ExtResource("3_mono")
+Microcopy/font_sizes/font_size = 14

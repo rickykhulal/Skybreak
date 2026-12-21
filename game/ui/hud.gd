@@ -53,17 +53,83 @@ func handle(e):
 
 func _draw():
 	if game.state!="playing": return
+	var mode=int(game.settings.get("hud_mode",0))
+	if mode==2:
+		objective_cue()
+		offscreen_cues(true)
+		warnings()
+		missile_cue()
+		critical_status()
+		damage_status()
+		radio_subtitle()
+		return
 	if game.camera_mode in [0,1]: horizon()
-	contacts()
-	compass()
-	instruments()
-	radar(Vector2(166,728),111.)
-	tracking()
+	if mode==1:
+		objective_cue()
+		offscreen_cues(true)
+		minimal_instruments()
+		critical_status()
+		damage_status()
+	else:
+		contacts()
+		compass()
+		instruments()
+		radar(Vector2(166,728),111.)
+		tracking()
 	warnings()
+	missile_cue()
 	if map_open: map_screen()
 	if board_open: board()
 	if debug and OS.is_debug_build(): telemetry()
 	if tuning_debug and OS.is_debug_build(): tuning_panel()
+	radio_subtitle()
+
+func offscreen_cues(essential_only:=false):
+	for unit in game.squad.units:
+		if unit.hp<=0: continue
+		if essential_only and not is_same(unit,game.squad.target): continue
+		project(unit.pos,team_color(unit.team),unit.team)
+	if m.markers.size()>0: project(m.markers[0],GOLD)
+
+func team_color(team:int) -> Color:
+	var index=clampi(team,0,2)
+	var mode=int(game.settings.get("colorblind",0))
+	if mode<=0: return colors[index]
+	var palettes=[
+		[Color("e69f00"),Color("0072b2"),Color("999999")],
+		[Color("d55e00"),Color("56b4e9"),Color("f0e442")],
+		[Color("aa4499"),Color("009e73"),Color("ddcc77")]
+	]
+	return palettes[clampi(mode-1,0,palettes.size()-1)][index]
+
+func minimal_instruments() -> void:
+	box(42,754,212,104,Color(.015,.045,.072,.78))
+	box(1346,754,212,104,Color(.015,.045,.072,.78))
+	micro(60,779,"SPEED  /  KT",CYAN,14)
+	title(148,837,str(roundi(f.speed*1.94384)),39,WHITE,1)
+	micro(1364,779,"ALTITUDE  /  M",CYAN,14)
+	title(1470,837,str(roundi(f.pos.y)),39,WHITE,1)
+	var hull=clampf(f.hp/100.0,0.0,1.0)
+	micro(800,863,"HULL  %03d%%"%roundi(f.hp),RED if hull<.35 else WHITE,14,1)
+	bar(710,872,180,4,hull,RED if hull<.35 else CYAN)
+
+func team_label(team:int) -> String:
+	return ["HOSTILE","FRIENDLY","NEUTRAL"][clampi(team,0,2)]
+
+func team_marker(p:Vector2,team:int,col:Color,radius:=9.0) -> void:
+	if team==0:
+		var diamond_points=PackedVector2Array([p+Vector2.UP*radius,p+Vector2.RIGHT*radius,p+Vector2.DOWN*radius,p+Vector2.LEFT*radius,p+Vector2.UP*radius])
+		draw_colored_polygon(PackedVector2Array([p+Vector2.UP*radius,p+Vector2.RIGHT*radius,p+Vector2.DOWN*radius,p+Vector2.LEFT*radius]),col)
+		draw_polyline(diamond_points,WHITE,1.5,true)
+	elif team==1:
+		draw_circle(p,radius,col)
+		draw_arc(p,radius,0,TAU,24,WHITE,1.5,true)
+		line(p+Vector2(-radius*.5,0),p+Vector2(radius*.5,0),WHITE,1.5)
+		line(p+Vector2(0,-radius*.5),p+Vector2(0,radius*.5),WHITE,1.5)
+	else:
+		var triangle=PackedVector2Array([p+Vector2(0,-radius),p+Vector2(radius*.86,radius*.5),p+Vector2(-radius*.86,radius*.5)])
+		draw_colored_polygon(triangle,col)
+		draw_polyline(PackedVector2Array([triangle[0],triangle[1],triangle[2],triangle[0]]),WHITE,1.5,true)
 
 func compass():
 	var head=fposmod(rad_to_deg(f.heading),360.)
@@ -163,7 +229,15 @@ func instruments():
 		micro(800,857,"R   TARGET      F   MISSILE      C   FLARE      V   VIEW      F1   HELP",WHITE,15,1,true)
 	if f.gear or f.boost or f.grounded: micro(800,810,"ON RUNWAY" if f.grounded else ("GEAR DOWN" if f.gear else "BOOST"),GOLD,18,1,true)
 
-func project(pos,col):
+func objective_cue() -> void:
+	# Minimal and Off retain the current objective so the pilot can fly without
+	# carrying the full instrument stack.
+	box(42,32,444,92,SHADE)
+	box(42,32,4,92,GOLD)
+	micro(59,59,m.info().kind,GOLD,15)
+	para(59,91,m.objective,400,17)
+
+func project(pos,col,team:=-1):
 	var cam=game.camera
 	var local=cam.to_local(pos)
 	if local.z<-.1:
@@ -177,14 +251,15 @@ func project(pos,col):
 	var b=tip-d*20
 	var a=d.orthogonal()*9
 	draw_colored_polygon([tip,b-a,b+d*6,b+a],col)
+	if team>=0: team_marker(tip,team,col,5.0)
 	return null
 
 func contacts():
 	occupied.assign([Rect2(220,305,226,278),Rect2(1153,305,226,278),Rect2(1280,762,286,125),Rect2(35,31,452,110),Rect2(1300,24,279,152),Rect2(38,598,256,277)])
 	for u in game.squad.units:
 		if u.hp<=0: continue
-		var clr=colors[u.team]
-		var p=project(u.pos,clr)
+		var clr=team_color(u.team)
+		var p=project(u.pos,clr,u.team)
 		if p==null: continue
 		var dist=f.pos.distance_to(u.pos)
 		var selected=is_same(game.squad.target,u)
@@ -197,10 +272,10 @@ func contacts():
 				var q=game.camera.unproject_position(lead)
 				line(p,q,Color(t,.62),1.5)
 				draw_arc(q,8,0,TAU,24,t,2,true)
-		diamond(p,14 if selected else 10,clr)
+		team_marker(p,u.team,clr,14.0 if selected else 10.0)
 		var at=p+Vector2(21,-66 if selected else -58)
 		at.x=clampf(at.x,32,1372)
-		var r=Rect2(at,Vector2(190,48))
+		var r=Rect2(at,Vector2(190,58))
 		var original=r.position
 		for k in 24:
 			var busy=false
@@ -208,16 +283,16 @@ func contacts():
 				if other.intersects(r): busy=true; break
 			if not busy: break
 			var shift=(1+int(k/2))*51
-			r.position.y=clampf(original.y+shift*(1 if k%2 else -1),100,747)
+			r.position.y=clampf(original.y+shift*(1 if k%2 else -1),100,737)
 			if k==9: r.position.x=clampf(p.x-206,32,1372)
 		occupied.append(r)
 		var a=r.position
 		line(p+Vector2(6,-6),a+Vector2(2,41),Color(clr,.78),1.3)
 		draw_rect(r,Color(.015,.041,.07,.79))
-		micro(a.x+8,a.y+19,u.name,clr,15)
+		micro(a.x+8,a.y+19,team_label(u.team),clr,14)
 		micro(a.x+181,a.y+19,("%.1f KM"%(dist*.001)) if dist>=1000 else ("%d M"%dist),WHITE,14,2)
-		micro(a.x+8,a.y+39,u.kind.to_upper(),DIM,14)
-		bar(a.x+108,a.y+31,73,5,u.hp/u.max_hp,clr)
+		micro(a.x+8,a.y+39,u.name+"  /  "+u.kind.to_upper(),DIM,13)
+		bar(a.x+8,a.y+47,173,5,u.hp/u.max_hp,clr)
 	if m.id==4:
 		for i in mini(3,m.markers.size()):
 			var pt=m.markers[i]
@@ -248,7 +323,7 @@ func radar(center,r):
 	for u in game.squad.units:
 		var v=Vector2(u.pos.x-f.pos.x,u.pos.z-f.pos.z).rotated(-f.heading)
 		var p=center+(v*r/zoom).limit_length(r-5)
-		draw_circle(p,5,colors[u.team])
+		team_marker(p,u.team,team_color(u.team),5.0)
 		if is_same(u,game.squad.target): diamond(p,10,GOLD)
 	if m.markers:
 		var v=Vector2(m.markers[0].x-f.pos.x,m.markers[0].z-f.pos.z).rotated(-f.heading)
@@ -273,7 +348,8 @@ func tracking():
 
 func warnings():
 	var alerts=[]
-	if c.incoming: alerts.append("MISSILE INCOMING    /    C")
+	if c.incoming: alerts.append("MISSILE INCOMING    /    %s    /    C"%missile_direction())
+	if c.hurt>.14: alerts.append("AIRFRAME HIT    /    HULL %d%%"%roundi(f.hp))
 	if not f.grounded:
 		var a=f.pos+f.vel*1.75
 		if a.y<game.world.height_at(a.x,a.z)+55 and not f.gear: alerts.append("PULL UP")
@@ -289,6 +365,48 @@ func warnings():
 		var w=maxf(260,BODY.get_string_size(game.notice,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x+48)
 		box(800.-w*.5,228,w,41,SHADE)
 		label(800,255,game.notice,20,GOLD,BODY,1)
+
+func missile_direction() -> String:
+	var local=game.camera.to_local(c.incoming_pos)
+	var parts=[]
+	parts.append("REAR" if local.z>0.1 else "AHEAD")
+	var depth=maxf(absf(local.z),1.0)
+	if absf(local.x)/depth>.14: parts.append("RIGHT" if local.x>0.0 else "LEFT")
+	if absf(local.y)/depth>.12: parts.append("HIGH" if local.y>0.0 else "LOW")
+	return " ".join(parts)
+
+func missile_cue() -> void:
+	if not c.incoming: return
+	var point=project(c.incoming_pos,RED)
+	if point==null: return
+	draw_arc(point,17.0,0.0,TAU,32,RED,2.8,true)
+	draw_arc(point,24.0,0.0,TAU,32,Color(RED,.58),1.2,true)
+	micro(point.x,point.y+35.0,"MISSILE",RED,14,1,true)
+
+func critical_status() -> void:
+	var target=game.squad.target
+	if target.is_empty() and not c.locked: return
+	var state="WEAPON LOCK" if c.locked else "TARGET SELECTED"
+	var target_name=str(target.get("name","CONTACT")) if not target.is_empty() else "CONTACT"
+	box(624,265,352,48,Color(.015,.045,.072,.9))
+	edge(624,265,352,48,CYAN if c.locked else GOLD,1.5)
+	micro(800,295,state+"    /    "+target_name,CYAN if c.locked else GOLD,17,1,true)
+	if c.locked: bar(642,303,316,3,1.0,CYAN)
+
+func damage_status() -> void:
+	if c.hurt<=.14 and f.hp>35.0: return
+	var critical=f.hp<=35.0
+	var text="HULL CRITICAL" if critical else "AIRFRAME DAMAGED"
+	box(624,325,352,42,Color(.18,.025,.02,.92))
+	edge(624,325,352,42,RED,1.5)
+	micro(800,352,text+"    /    %d%%"%roundi(f.hp),WHITE,16,1,true)
+
+func radio_subtitle() -> void:
+	if not bool(game.settings.get("subtitles",true)) or game.sound.subtitle_line.is_empty(): return
+	box(400,700,800,86,Color(.012,.035,.06,.88))
+	edge(400,700,800,86,Color(.47,.8,.79,.62),1.0)
+	micro(424,724,"RADIO  /  FLIGHT CONTROL",GOLD,13)
+	para(424,752,game.sound.subtitle_line,752,19,WHITE)
 
 func map_coords(pos): return Vector2(800,450)+Vector2(pos.x,pos.z).limit_length(9300)*365./9216.
 func map_screen():
@@ -307,9 +425,10 @@ func map_screen():
 	for point in m.markers: diamond(map_coords(point),10,GOLD)
 	for u in game.squad.units:
 		var at=map_coords(u.pos)
-		draw_circle(at,6,colors[u.team])
+		team_marker(at,u.team,team_color(u.team),6.0)
 	plane(map_coords(f.pos),16,f.heading,WHITE)
-	for i in 4: micro(80,301+i*40,["HOSTILE","FRIENDLY","UNKNOWN / GOAL","YOUR AIRCRAFT"][i],[RED,BLUE,GOLD,WHITE][i],16)
+	var legend_colors=[team_color(0),team_color(1),GOLD,WHITE]
+	for i in 4: micro(80,301+i*40,["HOSTILE","FRIENDLY","UNKNOWN / GOAL","YOUR AIRCRAFT"][i],legend_colors[i],16)
 	micro(80,797,"M   CLOSE MAP",WHITE,17)
 	if absf(f.pos.x)>9216 or absf(f.pos.z)>9216: micro(800,855,"BEYOND CHARTED AREA",GOLD,18,1)
 

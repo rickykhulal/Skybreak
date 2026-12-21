@@ -31,6 +31,8 @@ var voice = ""
 var speech_timer = 0.0
 var chatter_timer = 0.0
 var chatter_index = 0
+var subtitle_line = ""
+var subtitle_timer = 0.0
 var started = false
 var state_before = ""
 var was_locked = false
@@ -88,6 +90,8 @@ func reset_music():
 	chatter_timer = 1.0
 	started = false
 	was_locked = false
+	subtitle_line = ""
+	subtitle_timer = 0.0
 	for key in cooldown: cooldown[key] = 0.0
 	set_volume()
 
@@ -102,6 +106,12 @@ func play_event(key):
 			started = true
 		else:
 			chatter_index += 1
+		if bool(game.settings.get("subtitles", true)):
+			subtitle_line = line
+			subtitle_timer = 5.8
+		else:
+			subtitle_line = ""
+			subtitle_timer = 0.0
 		if fx_gain() > 0.01 and voice != "" and not DisplayServer.tts_is_speaking():
 			speech_timer = 3.5
 			DisplayServer.tts_speak(line, voice, roundi(56 * fx_gain()), 0.93, 1.13)
@@ -113,6 +123,12 @@ func play_event(key):
 
 func tick(dt):
 	var active = game.state == "playing"
+	if not active or not bool(game.settings.get("subtitles", true)):
+		subtitle_line = ""
+		subtitle_timer = 0.0
+	else:
+		subtitle_timer = maxf(0.0, subtitle_timer - dt)
+		if subtitle_timer <= 0.0: subtitle_line = ""
 	var f = game.flight
 	var fx = fx_gain()
 	var music = clampf(game.settings.master, 0, 1) * clampf(game.settings.music, 0, 1)

@@ -13,8 +13,12 @@ var focus_was_mouse=false
 var hover=Vector2(-1,-1)
 var binding_target=""
 var s
+var startup_splash_pending=true
+var launch_pending=false
+var splash_elapsed=0.0
+var control_screens=preload("res://ui/control_screens.gd").new()
 const OPTIONS={"quality":["Low","Medium","High","Ultra"],"upscaler":["Bilinear","FSR 1","FSR 2"],"antialiasing":["Off","FXAA","SMAA"],"time":["Dawn","Noon","Sunset","Night","Cycle"],"weather":["Clear","Overcast","Rain","Fog","Storm"],"difficulty":["Arcade","Normal","Realistic"],"fps":[30,45,60,75,90,120,144]}
-const SLIDERS={"roll":[.25,2.],"pitch":[.25,2.],"yaw":[.25,2.],"scale":[.5,1.],"dead_zone":[0.,.4],"response_curve":[.5,2.],"camera_fov":[55.,78.],"shake_strength":[0.,1.],"master":[0.,1.],"music":[0.,1.],"sfx":[0.,1.]}
+const SLIDERS={"roll":[.25,2.],"pitch":[.25,2.],"yaw":[.25,2.],"scale":[.5,1.],"dead_zone":[0.,.4],"response_curve":[.5,2.],"camera_fov":[55.,78.],"shake_strength":[0.,1.],"master":[0.,1.],"music":[0.,1.],"sfx":[0.,1.],"ui_scale":[.8,1.3]}
 const CONTROL_FIELDS=[["Mouse aim","mouse_aim"],["Invert pitch","pitch_invert"],["Controller dead zone","dead_zone"],["Response curve","response_curve"],["Camera FOV","camera_fov"],["Shake strength","shake_strength"],["VSync","vsync"]]
 const KEY_AXIS_SLOTS=["pitch_negative","pitch_positive","roll_negative","roll_positive","yaw_negative","yaw_positive","throttle_negative","throttle_positive"]
 const KEY_AXIS_LABELS=["Pitch down","Pitch up","Roll left","Roll right","Yaw left","Yaw right","Throttle down","Throttle up"]
@@ -29,8 +33,21 @@ const FIELDS=[[["Quality","quality"],["3D upscaler","upscaler"],["Anti-aliasing"
 func setup(g):
 	super.setup(g)
 	s=g.settings
+	control_screens.setup(self)
+	add_child(control_screens)
+
+func _process(delta):
+	if page=="splash":
+		splash_elapsed+=delta
+		if splash_elapsed>=1.15:
+			show_page("home")
 
 func show_page(p,remember=false):
+	if p=="home" and startup_splash_pending and not game.testing:
+		p="splash"
+		startup_splash_pending=false
+		splash_elapsed=0.0
+	if p!="loading": launch_pending=false
 	if remember: history.append([page,cursor])
 	else: history.clear()
 	page=p
@@ -43,14 +60,17 @@ func show_page(p,remember=false):
 	items.clear()
 	focus_was_mouse=false
 	queue_redraw()
+	control_screens.sync()
 
 func back():
+	if page=="loading": launch_pending=false
 	if history:
 		var last=history.pop_back()
 		page=last[0]
 		cursor=last[1]
 		items.clear()
 		elapsed=0.
+		control_screens.sync()
 	elif game.state=="pause": game.resume_game()
 	elif game.state=="result": game.home()
 	elif page=="home": show_page("quit",true)
@@ -83,7 +103,7 @@ func activate(key,direction=1):
 	var value=key.get_slice("/",1)
 	match key.get_slice("/",0):
 		"brief": choice=int(value); show_page("briefing",true)
-		"fly": game.start(choice)
+		"fly": launch_sortie()
 		"next": choice=game.mission.id+1; show_page("briefing",true)
 		"again": game.start(game.mission.id)
 		"resume": game.resume_game()
@@ -107,6 +127,16 @@ func activate(key,direction=1):
 		"reset_gamepad": reset_bindings("pad")
 		"reset_system": reset_bindings("system")
 		_: show_page(key,true)
+	control_screens.rebuild()
+
+func launch_sortie():
+	if launch_pending: return
+	launch_pending=true
+	show_page("loading",true)
+	await get_tree().create_timer(0.35).timeout
+	if launch_pending and page=="loading":
+		launch_pending=false
+		game.start(choice)
 
 func reset_bindings(device):
 	var defaults=game.input.DEFAULT_BINDINGS
@@ -147,6 +177,14 @@ func pad_axis_name(index):
 	return names.get(index,"Axis %d"%index)
 
 func capture_binding(event):
+	# Consume capture input before rebuilding or forwarding it to focused Controls.
+	# Otherwise Enter/A can activate the newly focused control after a capture.
+	get_viewport().set_input_as_handled()
+	if event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_BACK:
+		# The dedicated Back button cancels capture while face buttons remain bindable.
+		binding_target=""
+		queue_redraw()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
 		binding_target=""
 		queue_redraw()
@@ -187,8 +225,19 @@ func adjust_slide(x):
 
 func handle(e):
 	if not page: return
+	if page=="splash":
+		if (e is InputEventKey or e is InputEventJoypadButton) and e.pressed:
+			show_page("home")
+			get_viewport().set_input_as_handled()
+		elif e is InputEventMouseButton and e.pressed:
+			show_page("home")
+			get_viewport().set_input_as_handled()
+		return
 	if binding_target:
+		var previous_target=binding_target
 		capture_binding(e)
+		if previous_target and not binding_target:
+			control_screens.rebuild()
 		return
 	if e is InputEventMouse:
 		hover=e.position
@@ -244,6 +293,7 @@ func button(x,y,w,h,txt,key,primary=false,tag=""):
 func _draw():
 	items.clear()
 	if not page: return
+	if control_screens.owns_page(page): return
 	elapsed+=get_process_delta_time()
 	var compact=page in ["home","campaign","briefing","hangar"]
 	if compact:

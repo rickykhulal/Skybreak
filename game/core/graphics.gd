@@ -53,10 +53,11 @@ func tick(_dt):
 		var uv=cam.unproject_position(cam.global_position+u*10000.)/game.get_viewport().get_visible_rect().size
 		mat.set_shader_parameter("sun",uv)
 		flare=clampf((.67-uv.distance_to(Vector2(.5,.5)))*2.,0.,1.)*game.world.sun.light_energy*.19
-	mat.set_shader_parameter("flare",flare)
+	mat.set_shader_parameter("flare",0.0 if game.settings.get("reduce_flashing",false) else flare)
 	mat.set_shader_parameter("rush",rush)
-	mat.set_shader_parameter("stress",clampf((f.g-4.)*.135,0,.74) if on else 0.)
-	mat.set_shader_parameter("redout",clampf((-f.g-1.)*.16+game.combat.hurt*.58,0,.88) if on else 0.)
+	var flash_limit=0.32 if game.settings.get("reduce_flashing",false) else 0.74
+	mat.set_shader_parameter("stress",clampf((f.g-4.)*.135,0,flash_limit) if on else 0.)
+	mat.set_shader_parameter("redout",clampf((-f.g-1.)*.16+game.combat.hurt*.58,0,flash_limit) if on else 0.)
 	mat.set_shader_parameter("blur",(rush*.9+absf(f.rates.y)*.23) if on and game.settings.blur else 0.)
 	var heat_uv=Vector2(2.,2.)
 	var heat=0.

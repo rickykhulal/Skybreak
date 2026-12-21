@@ -22,6 +22,12 @@ func hold(code, pressed):
 	e.pressed=pressed
 	Input.parse_input_event(e)
 	Input.flush_buffered_events()
+func joy_button(button, pressed=true):
+	var e=InputEventJoypadButton.new()
+	e.button_index=button
+	e.pressed=pressed
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.testing=true
@@ -29,13 +35,28 @@ func run():
 	root.add_child(g)
 	await process_frame
 	verify(g.state=="menu" and g.panel.page=="home","Menu boot")
+	var original_missile_button=int(g.settings.bindings.pad_actions.missile)
+	g.panel.activate("bind/pad/missile")
+	joy_button(JOY_BUTTON_BACK)
+	verify(g.panel.binding_target.is_empty(),"Gamepad B cancels an armed gamepad binding")
+	verify(int(g.settings.bindings.pad_actions.missile)==original_missile_button,"Cancel leaves gamepad binding unchanged")
+	var original_pause_key=int(g.settings.bindings.system_keys.pause)
+	g.panel.activate("bind/syskey/pause")
+	joy_button(JOY_BUTTON_BACK)
+	verify(g.panel.binding_target.is_empty(),"Gamepad B cancels an armed system-key binding")
+	verify(int(g.settings.bindings.system_keys.pause)==original_pause_key,"Cancel leaves system binding unchanged")
+	g.panel.activate("bind/pad/flare")
+	joy_button(JOY_BUTTON_X)
+	verify(int(g.settings.bindings.pad_actions.flare)==JOY_BUTTON_X and g.panel.binding_target.is_empty(),"Gamepad binding capture still accepts a button")
+	g.settings.bindings.pad_actions.flare=int(g.input.DEFAULT_BINDINGS.pad_actions.flare)
 	for id in 9:
 		if id<6: g.panel.activate("campaign")
 		g.panel.activate("brief/"+str(id))
 		verify(g.panel.page=="briefing" and g.panel.choice==id,"Briefing %s"%id)
 		g.panel.activate("fly")
-		await physics_frame
-		await physics_frame
+		for frame in 60:
+			await process_frame
+			if g.state=="playing": break
 		verify(g.state=="playing" and g.mission.id==id and g.elapsed>0.,"Start %s"%id)
 		verify(g.flight.pos.is_finite() and g.player.visible,"Aircraft %s"%id)
 		if id==6: verify(g.squad.units.is_empty(),"Empty free flight")
