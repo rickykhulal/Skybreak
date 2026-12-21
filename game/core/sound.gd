@@ -106,20 +106,30 @@ func play_event(key):
 			started = true
 		else:
 			chatter_index += 1
-		if bool(game.settings.get("subtitles", true)):
-			subtitle_line = line
-			subtitle_timer = 5.8
-		else:
-			subtitle_line = ""
-			subtitle_timer = 0.0
-		if fx_gain() > 0.01 and voice != "" and not DisplayServer.tts_is_speaking():
-			speech_timer = 3.5
-			DisplayServer.tts_speak(line, voice, roundi(56 * fx_gain()), 0.93, 1.13)
-		chatter_timer = 29.0 + 4.0 * (chatter_index % 3)
+		say_radio(line)
+		return
 	if fx_gain() < 0.001 or not players.has(key): return
 	level(key, fx_gain() * GAIN[key])
 	if key in ["gun", "burst", "flare"]: players[key].pitch_scale = randf_range(0.92, 1.06)
 	players[key].play()
+
+func say_radio(line: String) -> void:
+	if line.strip_edges().is_empty(): return
+	started = true
+	cooldown.radio = maxf(cooldown.get("radio", 0.0), INTERVAL.radio)
+	chatter_timer = 29.0 + 4.0 * (chatter_index % 3)
+	if bool(game.settings.get("subtitles", true)) and game.state == "playing":
+		subtitle_line = line
+		subtitle_timer = 5.8
+	else:
+		subtitle_line = ""
+		subtitle_timer = 0.0
+	if fx_gain() > 0.01 and voice != "" and not DisplayServer.tts_is_speaking():
+		speech_timer = 3.5
+		DisplayServer.tts_speak(line, voice, roundi(56 * fx_gain()), 0.93, 1.13)
+	if fx_gain() > 0.001 and players.has("radio"):
+		level("radio", fx_gain() * GAIN["radio"])
+		players.radio.play()
 
 func tick(dt):
 	var active = game.state == "playing"

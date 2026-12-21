@@ -61,6 +61,7 @@ func _draw():
 		missile_cue()
 		critical_status()
 		damage_status()
+		wingman_prompt()
 		radio_subtitle()
 		return
 	if game.camera_mode in [0,1]: horizon()
@@ -76,6 +77,7 @@ func _draw():
 		instruments()
 		radar(Vector2(166,728),111.)
 		tracking()
+	wingman_prompt()
 	warnings()
 	missile_cue()
 	if map_open: map_screen()
@@ -83,6 +85,13 @@ func _draw():
 	if debug and OS.is_debug_build(): telemetry()
 	if tuning_debug and OS.is_debug_build(): tuning_panel()
 	radio_subtitle()
+
+func wingman_prompt() -> void:
+	if not game.squad.has_wingmen(): return
+	var attack=game.panel.binding_label("syskey/wing_attack")+" / "+game.panel.binding_label("syspad/wing_attack")
+	var cover=game.panel.binding_label("syskey/wing_cover")+" / "+game.panel.binding_label("syspad/wing_cover")
+	box(420,119,760,34,SHADE)
+	micro(800,142,"WINGMAN  %s   /   %s ATTACK   ·   %s COVER"%[game.squad.wingman_order.to_upper(),attack,cover],WHITE,14,1)
 
 func offscreen_cues(essential_only:=false):
 	for unit in game.squad.units:

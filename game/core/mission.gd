@@ -5,7 +5,7 @@ extends RefCounted
 const DATA = [
 	{"name":"Glass Harbor", "kind":"ESCORT", "time":46,
 	"brief":"Courier Lark carries the island crews home. Fly with Kite and protect Lark until the aircraft leaves the patrol sector.",
-	"objective":"Keep Lark airborne until it reaches the northern beacon."},
+	"objective":"Keep Lark above half strength until she reaches the beacon."},
 	{"name":"Ashen Gate", "kind":"BOMBING RUN", "time":180,
 	"brief":"A relay at the eastern outpost is blocking island traffic. Follow the gold marker and press H when the drop zone lights up.",
 	"objective":"Fly over the marked relay and press H to drop a payload."},
@@ -13,8 +13,8 @@ const DATA = [
 	"brief":"Three unknown aircraft have entered the patrol corridor. Wait for identification, then clear the formation before the clock expires.",
 	"objective":"Track the three unknown contacts until they are identified."},
 	{"name":"Iron Veil", "kind":"BASE DEFENSE", "time":75,
-	"brief":"Two waves are closing on Northstar airfield. Protect the tower with Kite until relief arrives or clear both waves early.",
-	"objective":"Keep the Northstar tower intact through both waves."},
+	"brief":"Two waves are closing on Northstar airfield. Keep the tower above half strength until relief arrives, or clear both waves early.",
+	"objective":"Keep tower above half strength or clear both waves early."},
 	{"name":"Low Current", "kind":"TERRAIN RUN", "time":118,
 	"brief":"Follow six gates over the runway and across the channel. Descend toward the first gate and keep the next marker in sight.",
 	"objective":"Fly through the six low-altitude gates in order."},
@@ -28,11 +28,19 @@ const DATA = [
 	"brief":"Survive increasingly large formations. Each cleared wave earns a resupply and a score bonus. The best five runs stay on your pilot record.",
 	"objective":"Clear each wave to resupply and build your score."},
 	{"name":"Flight School", "kind":"TRAINING", "time":0,
-	"brief":"Start with keyboard, then try a gamepad. To steer with the mouse, enable Mouse aim in Controls and move the cursor. Gesture tips appear only while hand input is enabled. Exercises are untimed.",
+	"brief":"Start with keyboard, then try a gamepad. Flight School includes a mouse-aim exercise. Enable Mouse aim in Controls and move the cursor. Gesture tips appear only with hand input enabled. Exercises are untimed.",
 	"objective":"Keyboard: wait 3 seconds. Gamepad: release the stick."}
 ]
-const LESSON_COUNT = 17
+const LESSON_COUNT = 18
 const GATE_X = [0, 85, 155, 30, -140, -70]
+const RADIO_OPENERS = [
+	"Skybreak, Lark is moving. Keep her clear of the hunters.",
+	"Skybreak, mark the relay. Release payloads when the zone lights up.",
+	"Three unknown aircraft ahead. Hold fire until control confirms their identity.",
+	"Northstar is under attack. Keep the tower standing through both waves.",
+	"Course control, six gates ahead. Stay low and follow each marker.",
+	"Leviathan is closing on the islands. Clear its escorts, then the carrier."
+]
 var game
 var id = 6
 var time = 0.0
@@ -138,6 +146,10 @@ func begin(which):
 		8:
 			game.flight.pos.y = 1670.0
 			previous = game.flight.pos
+	if id < RADIO_OPENERS.size(): _radio(RADIO_OPENERS[id])
+
+func _radio(line: String) -> void:
+	game.sound.say_radio(line)
 
 func _spawn(kind, pos, role="fighter"):
 	var unit = game.squad.spawn(kind, 0, pos)
@@ -186,18 +198,25 @@ func tick(dt):
 			if protected.hp <= 0:
 				end(false, "Lark was lost before reaching the beacon.")
 			elif protected.pos.distance_to(protected.goal) <= 180.0:
-				end(true, "Lark reached the northern beacon with its crew safe.")
+				if protected.hp >= protected.max_hp * 0.5:
+					end(true, "Lark reached the beacon with her crew safe.")
+				else:
+					end(false, "Lark reached the beacon below half strength.")
 			elif time > limit + 18:
 				end(false, "Lark missed its pickup window.")
 			elif stage == 0 and time >= limit*0.48:
 				stage = 1
 				_spawn("Talon", protected.pos + Vector3(-290, 135, -1560), "hunter")
 				game.notify("Lark is halfway home. Another contact approaching.")
+				_radio("Another hunter is closing on Lark. Kite is moving to intercept.")
 		1:
 			var delta = focus.pos - game.flight.pos
 			var radius = float(game.tuning.combat.get("drop_radius", 135))
 			if Vector2(delta.x, delta.z).length() <= radius:
 				objective = "In the drop zone. Press H now."
+				if stage == 0:
+					stage = 1
+					_radio("Drop zone confirmed. Press H to release the payload.")
 			else: objective = DATA[id].objective
 			if focus.hp <= 0: end(true, "Relay offline. The island crews can transmit again.")
 			elif time >= limit: end(false, "The relay is still online. The flight window has closed.")
@@ -210,6 +229,7 @@ func tick(dt):
 						u.team = 0
 						u.role = "fighter"
 					game.notify("Contacts identified. Corridor closed to civilian traffic.")
+					_radio("Control confirms hostiles. Clear the three aircraft from the corridor.")
 					objective = "Clear all three contacts before the timer runs out."
 			else:
 				markers.clear()
@@ -219,11 +239,17 @@ func tick(dt):
 				elif time >= limit: end(false, "The formation crossed the patrol boundary.")
 		3:
 			if protected.hp <= 0: end(false, "The Northstar tower fell before relief arrived.")
-			elif time >= limit or (wave == 2 and remaining == 0):
+			elif wave == 2 and remaining == 0:
 				end(true, "Northstar is secure. Relief has taken over.")
+			elif time >= limit:
+				if protected.hp >= protected.max_hp * 0.5:
+					end(true, "Northstar held until relief arrived.")
+				else:
+					end(false, "Northstar fell below half strength before relief.")
 			elif wave == 1 and (remaining == 0 or time >= limit * 0.46):
 				_defense_wave()
 				game.notify("Second wave approaching Northstar")
+				_radio("Northstar, second wave inbound. Kite is covering the approach.")
 		4:
 			var gate = markers[0]
 			var nearest = previous
@@ -234,7 +260,9 @@ func tick(dt):
 				markers.pop_front()
 				game.combat.score += 100
 				if markers.is_empty(): end(true, "All six gates cleared in order.")
-				else: game.notify("Gate %d / 6 cleared" % stage)
+				else:
+					game.notify("Gate %d / 6 cleared" % stage)
+					if stage == 1: _radio("First gate clear. Hold this altitude for the next marker.")
 			elif time >= limit: end(false, "Time expired at gate %d of 6." % (stage + 1))
 		5:
 			markers[0] = focus.pos
@@ -244,6 +272,7 @@ func tick(dt):
 				feedback_stage = 1
 				objective = "Leviathan is below half strength. Keep pressure on the carrier."
 				game.notify("Leviathan is breaking apart. Stay on the carrier.")
+				_radio("Leviathan's armor is failing. Stay on target and finish the carrier.")
 		7:
 			if remaining == 0:
 				if arena_clock < 0:
@@ -280,7 +309,8 @@ func _training():
 		13: ok = c.get("missile", false)
 		14: ok = c.get("flare", false)
 		15: ok = c.get("next", false) or c.get("prev", false)
-		16: ok = c.get("assist", false) or (elapsed_step >= 2 and game.input.status != "tracking")
+		16: ok = bool(game.settings.get("mouse_aim", false)) and (absf(float(c.get("roll", 0.0))) > 0.18 or absf(float(c.get("pitch", 0.0))) > 0.18)
+		17: ok = c.get("assist", false) or (elapsed_step >= 2 and game.input.status != "tracking")
 	if not ok: return
 	stage += 1
 	elapsed_step = 0.0
@@ -312,17 +342,19 @@ func lesson_text(index: int) -> String:
 		"Missile: F / B.",
 		"Flares: C / Y.",
 		"Weapon: [ ] / D-pad.",
+		"Mouse aim: enable and move the cursor.",
 		"Assist: wait 2 sec / release stick."
 	]
 	var text: String = base[clampi(index, 0, base.size() - 1)]
-	if bool(game.settings.get("gestures", false)):
+	if bool(game.settings.get("gestures", false)) and index != 16:
 		var gesture := [
 			" Gesture: steady hand.", " Gesture: tilt wrist right.", " Gesture: tilt wrist left.",
 			" Gesture: lift hand.", " Gesture: lower hand.", " Gesture: move hand right.",
 			" Gesture: move hand left.", " Gesture: open hand.", " Gesture: make a fist.",
 			" Gesture: push hand forward.", " Gesture: thumbs-up.", " Gesture: pinch.",
 			" Gesture: second-hand fist.", " Gesture: V sign.", " Gesture: open second hand.",
-			" Gesture: swipe second hand.", " Gesture: rest both hands."
+			" Gesture: swipe second hand.", " Gesture: move off center.",
+			" Gesture: rest both hands."
 		]
 		text += gesture[clampi(index, 0, gesture.size() - 1)]
 	return text

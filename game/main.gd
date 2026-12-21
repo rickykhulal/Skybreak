@@ -35,6 +35,7 @@ var cam_bank=0.
 var closing=false
 var camera_velocity=Vector3.ZERO
 var camera_spring_pos=Vector3.ZERO
+var camera_reset_pending=true
 
 func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): shutdown()
@@ -217,6 +218,9 @@ func fit_player():
 	pilot.fit(flight)
 
 func start(id):
+	if not testing and id in [0,1,2,3,4,5] and not pilot.campaign.is_unlocked(id):
+		notify("Campaign checkpoint locked")
+		return
 	state="playing"
 	elapsed=0.
 	death=0.
@@ -233,12 +237,18 @@ func start(id):
 	fit_player()
 	world.set_slice(slice==1)
 	mission.begin(id)
+	if id in [0,1,2,3,4,5] and not testing:
+		pilot.campaign.begin_sortie(id)
+		pilot.save()
+	var initial_up=(Basis(Vector3.UP,-flight.heading)*Basis(Vector3.RIGHT,flight.pitch)).y
+	camera_spring_pos=flight.pos+flight.basis.z*23.5+initial_up*6.8
+	camera_velocity=Vector3.ZERO
+	camera_reset_pending=true
 	if slice==2: squad.spawn("Wasp",0,flight.pos+Vector3.FORWARD*730).role="drone"
 	player.transform=Transform3D(flight.basis,flight.pos)
 	player.reset_physics_interpolation()
 	hud.reset()
 	panel.show_page("")
-	update_camera(0.)
 	print("Departure ",id," / ",pilot.data.selected)
 
 func finish(won,reason):
@@ -249,6 +259,9 @@ func finish(won,reason):
 	mission.result=reason
 	mission.score=combat.score
 	if not testing and slice==0: pilot.reward(won,mission.id,mission.score)
+	if mission.id in [0,1,2,3,4,5] and not testing:
+		pilot.campaign.finish_sortie(mission.id,won)
+		pilot.save()
 	sound.play_event("win" if won else "fail")
 	hud.reset()
 	panel.show_page("result")
@@ -256,6 +269,7 @@ func finish(won,reason):
 
 func home():
 	state="menu"
+	camera_reset_pending=true
 	notice_time=0.
 	squad.reset()
 	combat.reset()
@@ -326,6 +340,12 @@ func _input(event):
 	if state!="playing":
 		panel.handle(event)
 		return
+	if input.matches_system_action("wing_attack",event):
+		notify("Wingman order: Attack" if squad.issue_wingman_order("attack") else "No wingman available")
+		return
+	if input.matches_system_action("wing_cover",event):
+		notify("Wingman order: Cover" if squad.issue_wingman_order("cover") else "No wingman available")
+		return
 	if input.matches_system_action("camera",event):
 		camera_mode=(camera_mode+1)%4
 		notify(["Chase","Cockpit","Cinematic","Free orbit   /   Right drag + wheel"][camera_mode])
@@ -351,7 +371,9 @@ func _input(event):
 
 func _physics_process(dt):
 	controls=input.poll()
-	if state!="playing": return
+	if state!="playing":
+		update_camera(dt)
+		return
 	if death>0:
 		death-=dt
 		effects.tick(dt)
@@ -372,6 +394,10 @@ func _physics_process(dt):
 		effects.explode(flight.pos)
 		return
 	mission.tick(dt)
+	var mission_stage = maxi(int(mission.stage), int(mission.wave))
+	if not testing and mission.id in [0,1,2,3,4,5] and pilot.campaign.record_stage(mission.id,mission_stage):
+		pilot.save()
+	update_camera(dt)
 
 func update_camera(dt):
 	cockpit_view.visible=state=="playing" and death<=0.0 and camera_mode==1
@@ -388,6 +414,7 @@ func update_camera(dt):
 		var p=center+camera.basis.x*5.46+Vector3.UP*(.26*sin(a)-.2)
 		player.transform=Transform3D(Basis(Vector3.UP,2.17+.068*sin(a))*Basis(Vector3.RIGHT,-.082)*Basis(Vector3.BACK,.37+.046*cos(a)),p)
 		fleet.animate(player,dt,{},0.,.7)
+		reset_camera_interpolation_if_pending()
 		return
 	if state!="playing" or death>0: return
 	var f=flight
@@ -436,12 +463,21 @@ func update_camera(dt):
 	if cockpit_view.visible:
 		cockpit_view.global_transform=camera.global_transform
 		cockpit_view.update_instruments(f.speed,f.pos.y,f.heading,f.throttle)
+	reset_camera_interpolation_if_pending()
 
-func apply_mouse_aim():
+func reset_camera_interpolation_if_pending() -> void:
+	if not camera_reset_pending: return
+	camera.reset_physics_interpolation()
+	camera_reset_pending=false
+
+# The optional position lets headless tests exercise the live cursor mapping.
+func apply_mouse_aim(mouse_position=null):
 	if state!="playing": return
 	var size=get_viewport().get_visible_rect().size
 	if size.x<1.0 or size.y<1.0: return
-	var offset=(get_viewport().get_mouse_position()-size*.5)/(size*.5)
+	var pointer=get_viewport().get_mouse_position() if mouse_position==null else Vector2(mouse_position)
+	if pointer.x<0.0 or pointer.y<0.0 or pointer.x>=size.x or pointer.y>=size.y: return
+	var offset=(pointer-size*.5)/(size*.5)
 	var target_roll=clampf(offset.x*float(settings.roll),-1.0,1.0)
 	var pitch_direction=-1.0 if settings.get("pitch_invert",false) else 1.0
 	var target_pitch=clampf(-offset.y*float(settings.pitch)*pitch_direction,-1.0,1.0)
@@ -451,7 +487,6 @@ func apply_mouse_aim():
 func _process(dt):
 	clock+=dt
 	notice_time-=dt
-	update_camera(dt)
 	world.tick(dt,camera)
 	graphics.tick(dt)
 	sound.tick(dt)

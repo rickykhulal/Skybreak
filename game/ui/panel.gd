@@ -26,8 +26,8 @@ const AXIS_SLOTS=["pitch","roll","yaw","throttle"]
 const AXIS_LABELS=["Pitch axis","Roll axis","Yaw axis","Throttle axis"]
 const ACTION_SLOTS=["gun","missile","lock","flare","boost","gear","prev","next"]
 const ACTION_LABELS={"gun":"Fire guns","missile":"Launch missile","lock":"Lock target","flare":"Release flares","boost":"Boost","gear":"Landing gear","prev":"Previous weapon","next":"Next weapon"}
-const SYSTEM_SLOTS=["pause","camera","map","board","calibrate","preview","fullscreen","bomb","help"]
-const SYSTEM_LABELS={"pause":"Pause flight","camera":"Change view","map":"Toggle map","board":"Mission board","calibrate":"Calibrate hand input","preview":"Camera preview","fullscreen":"Fullscreen","bomb":"Drop bomb","help":"Controls help"}
+const SYSTEM_SLOTS=["pause","camera","map","board","calibrate","preview","fullscreen","bomb","help","wing_attack","wing_cover"]
+const SYSTEM_LABELS={"pause":"Pause flight","camera":"Change view","map":"Toggle map","board":"Mission board","calibrate":"Calibrate hand input","preview":"Camera preview","fullscreen":"Fullscreen","bomb":"Drop bomb","help":"Controls help","wing_attack":"Wingman attack","wing_cover":"Wingman cover"}
 const FIELDS=[[["Quality","quality"],["3D upscaler","upscaler"],["Anti-aliasing","antialiasing"],["Render scale","scale"],["Frame cap","fps"],["Time of day","time"],["Weather","weather"],["Sun shadows","shadows"],["Ambient occlusion","ssao"],["Bloom","bloom"],["Motion blur","blur"],["Tone mapping","tonemap"],["Lens flare","lens"],["Film grain","grain"],["Camera shake","shake"]],[["Flight model","difficulty"],["Gesture input","gestures"],["Camera preview","preview"],["Roll sensitivity","roll"],["Pitch sensitivity","pitch"],["Yaw sensitivity","yaw"]],[["Master","master"],["Music","music"],["Flight + radio","sfx"]]]
 
 func setup(g):
@@ -102,7 +102,12 @@ func activate(key,direction=1):
 		return
 	var value=key.get_slice("/",1)
 	match key.get_slice("/",0):
-		"brief": choice=int(value); show_page("briefing",true)
+		"brief":
+			var requested=int(value)
+			if requested < 6 and not game.testing and not game.pilot.campaign.is_unlocked(requested):
+				game.notify("Complete the previous mission first")
+				return
+			choice=requested; show_page("briefing",true)
 		"fly": launch_sortie()
 		"next": choice=game.mission.id+1; show_page("briefing",true)
 		"again": game.start(game.mission.id)
@@ -332,7 +337,8 @@ func _draw():
 			micro(86,231,"ARCHIPELAGO   /   MISSION SELECT",GOLD,17)
 			for i in 6:
 				var data=game.mission.DATA[i]
-				button(85,274+i*77,520,68,"0%d     %s"%[i+1,data.name],"brief/"+str(i),i in p.data.cleared,"CLEARED" if i in p.data.cleared else data.kind)
+				var locked = not game.pilot.campaign.is_unlocked(i)
+				button(85,274+i*77,520,68,"0%d     %s"%[i+1,data.name],"brief/"+str(i),i in p.data.cleared,"LOCKED" if locked else ("CLEARED" if i in p.data.cleared else data.kind))
 			button(85,756,174,47,"Back","back")
 		"briefing":
 			var data=game.mission.DATA[choice]
@@ -341,7 +347,10 @@ func _draw():
 			var y=para(86,326,data.brief,514,24)
 			micro(86,y+43,"OBJECTIVE",CYAN,16)
 			y=para(86,y+82,data.objective,515,22)
-			micro(86,y+36,p.data.selected.to_upper()+"   /   "+OPTIONS.difficulty[s.difficulty].to_upper(),DIM,17)
+			var story_link=game.pilot.campaign.story_link_for(choice)
+			if not story_link.is_empty():
+				micro(86,y+34,"STORY LINK  /  "+story_link,DIM,14)
+			micro(86,y+58,p.data.selected.to_upper()+"   /   "+OPTIONS.difficulty[s.difficulty].to_upper(),DIM,17)
 			if choice==7: records(86,600)
 			button(85,701,330,66,"Launch flight","fly",true)
 			button(431,701,170,66,"Back","back")
@@ -490,7 +499,7 @@ func bindings_system_view():
 	micro(990,289,"GAMEPAD",GOLD,16)
 	for i in SYSTEM_SLOTS.size():
 		var slot=SYSTEM_SLOTS[i]
-		var y=300+i*48
+		var y=296+i*39
 		box(85,y,340,40,Color(.04,.09,.13,.86))
 		label(102,y+27,SYSTEM_LABELS[slot],19,WHITE)
 		button(445,y,510,40,binding_label("syskey/"+slot),"bind/syskey/"+slot,false,"KEY")
@@ -508,7 +517,7 @@ func guide():
 	micro(86,234,"PRIMARY HAND",GOLD,18)
 	micro(582,234,"KEYBOARD",GOLD,18)
 	micro(974,234,"ACTION",GOLD,18)
-	var rows=[["Tilt wrist left / right",binding_label("key/roll_negative")+" / "+binding_label("key/roll_positive"),"Bank left / right"],["Move down / up",binding_label("key/pitch_negative")+" / "+binding_label("key/pitch_positive"),"Nose down / up"],["Move left / right",binding_label("key/yaw_negative")+" / "+binding_label("key/yaw_positive"),"Rudder left / right"],["Open palm / fist",binding_label("key/throttle_positive")+" / "+binding_label("key/throttle_negative"),"Power up / brake"],["Pinch / peace sign",binding_label("key/gun")+" / "+binding_label("key/missile"),"Fire guns / launch when locked"],["Thumbs up / push forward",binding_label("key/gear")+" / "+binding_label("key/boost"),"Landing gear / boost"],["Second hand fist / palm",binding_label("key/lock")+" / "+binding_label("key/flare"),"Select target / flares"],["Second hand swipe",binding_label("key/prev")+" / "+binding_label("key/next"),"Change pinch weapon"],["Camera controls",binding_label("syskey/calibrate")+" / "+binding_label("syskey/preview"),"Recalibrate / show preview"],["Flight views",binding_label("syskey/camera")+" / "+binding_label("syskey/map")+" / "+binding_label("syskey/board"),"Change camera / map / mission"],["System","Esc or "+binding_label("syskey/pause"),"Pause / telemetry (F3)"],["Bombing run",binding_label("syskey/bomb"),"Drop over gold objective"]]
+	var rows=[["Tilt wrist left / right",binding_label("key/roll_negative")+" / "+binding_label("key/roll_positive"),"Bank left / right"],["Move down / up",binding_label("key/pitch_negative")+" / "+binding_label("key/pitch_positive"),"Nose down / up"],["Move left / right",binding_label("key/yaw_negative")+" / "+binding_label("key/yaw_positive"),"Rudder left / right"],["Open palm / fist",binding_label("key/throttle_positive")+" / "+binding_label("key/throttle_negative"),"Power up / brake"],["Pinch / peace sign",binding_label("key/gun")+" / "+binding_label("key/missile"),"Fire guns / launch when locked"],["Thumbs up / push forward",binding_label("key/gear")+" / "+binding_label("key/boost"),"Landing gear / boost"],["Second hand fist / palm",binding_label("key/lock")+" / "+binding_label("key/flare"),"Select target / flares"],["Second hand swipe",binding_label("key/prev")+" / "+binding_label("key/next"),"Change pinch weapon"],["Camera controls",binding_label("syskey/calibrate")+" / "+binding_label("syskey/preview"),"Recalibrate / show preview"],["Flight views",binding_label("syskey/camera")+" / "+binding_label("syskey/map")+" / "+binding_label("syskey/board"),"Change camera / map / mission"],["Wingman orders",binding_label("syskey/wing_attack")+" / "+binding_label("syskey/wing_cover"),"Attack nearby hostiles / cover your aircraft"],["System","Esc or "+binding_label("syskey/pause"),"Pause / telemetry (F3)"],["Bombing run",binding_label("syskey/bomb"),"Drop over gold objective"]]
 	for i in rows.size():
 		var y=278+i*38
 		if i%2==0: box(82,y-26,1436,37,Color(.48,.7,.9,.072))

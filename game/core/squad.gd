@@ -8,6 +8,7 @@ var clock = 0.0
 var uid = 0
 var cfg
 var reinforcements = false
+var wingman_order = "attack"
 const TAGS = ["NOVA","ECHO","FROST","EMBER","ONYX","LIMA","NORTH","CIRRUS","JADE","VIOLET","FABLE","SABLE"]
 const DURABILITY = {"Atlas":205,"Manta":95,"Courier":335,"Spire":110,"Leviathan":925,"Wasp":65,"Talon":110,"Vector":85}
 
@@ -22,6 +23,7 @@ func reset():
 	clock = 0
 	uid = 0
 	reinforcements = false
+	wingman_order = "attack"
 
 func spawn(kind,team,pos):
 	var model = game.fleet.make(kind,team)
@@ -29,10 +31,22 @@ func spawn(kind,team,pos):
 	model.position = pos
 	var skill = clampi(int(game.settings.difficulty)+uid%3-1,0,2)
 	var hp = DURABILITY.get(kind,145)
-	var u = {"name":TAGS[uid%TAGS.size()]+"-%02d"%(uid+1),"kind":kind,"id":uid,"team":team,"pos":pos,"vel":Vector3.FORWARD*125.0,"hp":float(hp),"max_hp":float(hp),"engine":1.0,"wing":1.0,"armor":1.0,"model":model,"state":"Patrol","skill":skill,"decoy":0.0,"cool":3.6+uid*0.47,"bank":0.0,"anchor":pos,"evade":0.0,"prev_hp":hp,"role":"fighter","goal":pos,"last_call":0.0}
+	var u = {"name":TAGS[uid%TAGS.size()]+"-%02d"%(uid+1),"kind":kind,"id":uid,"team":team,"pos":pos,"vel":Vector3.FORWARD*125.0,"hp":float(hp),"max_hp":float(hp),"engine":1.0,"wing":1.0,"armor":1.0,"model":model,"state":"Patrol","skill":skill,"decoy":0.0,"cool":3.6+uid*0.47,"bank":0.0,"anchor":pos,"evade":0.0,"prev_hp":hp,"role":"fighter","goal":pos,"last_call":0.0,"command":wingman_order if team==1 else ""}
 	uid += 1
 	units.append(u)
 	return u
+
+func has_wingmen() -> bool:
+	for u in units:
+		if u.team==1 and u.role=="fighter" and u.hp>0: return true
+	return false
+
+func issue_wingman_order(order:String) -> bool:
+	if order not in ["attack","cover"] or not has_wingmen(): return false
+	wingman_order=order
+	for u in units:
+		if u.team==1 and u.role=="fighter" and u.hp>0: u.command=order
+	return true
 
 func nearest(origin,team):
 	var best = {}
@@ -94,9 +108,13 @@ func step_unit(u,dt):
 	u.cool -= dt
 	u.evade -= dt
 	if u.team==1:
-		victim = nearest(u.pos,0)
-		active = not victim.is_empty()
-		if not active: goal = f.pos+f.basis*Vector3(-72,18,53)
+		if u.role=="fighter" and u.get("command","attack")=="cover":
+			active = false
+			goal = f.pos+f.basis*Vector3(-72,18,53)
+		else:
+			victim = nearest(u.pos,0)
+			active = not victim.is_empty()
+			if not active: goal = f.pos+f.basis*Vector3(-72,18,53)
 	elif u.role=="hunter" and game.mission.protected.get("hp",0)>0:
 		victim = game.mission.protected
 	if victim: goal = victim.pos

@@ -44,12 +44,14 @@ const DEFAULT_BINDINGS = {
 	},
 	"system_keys": {
 		"pause": KEY_P, "camera": KEY_V, "map": KEY_M, "board": KEY_TAB,
-		"calibrate": KEY_J, "preview": KEY_I, "fullscreen": KEY_F11, "bomb": KEY_H, "help": KEY_F1
+		"calibrate": KEY_J, "preview": KEY_I, "fullscreen": KEY_F11, "bomb": KEY_H, "help": KEY_F1,
+		"wing_attack": KEY_F5, "wing_cover": KEY_F6
 	},
 	"system_pad": {
 		"pause": JOY_BUTTON_START, "camera": JOY_BUTTON_BACK,
 		"map": JOY_BUTTON_DPAD_UP, "board": JOY_BUTTON_DPAD_DOWN,
-		"calibrate": -1, "preview": -1, "fullscreen": -1, "bomb": -1, "help": -1
+		"calibrate": -1, "preview": -1, "fullscreen": -1, "bomb": -1, "help": -1,
+		"wing_attack": JOY_BUTTON_LEFT_STICK, "wing_cover": JOY_BUTTON_RIGHT_STICK
 	}
 }
 

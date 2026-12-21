@@ -2,11 +2,13 @@ extends RefCounted
 
 const SAVE_VERSION = 2
 const SAVE_STORE = preload("res://core/save_store.gd")
+const CAMPAIGN = preload("res://core/campaign.gd")
 const HANGAR = ["Kestrel","Wasp","Vector","Talon"]
 const COSTS = [0,350,750,1200]
 const STATS = [[1.0,1.0,1.0],[0.97,1.25,0.94],[1.18,1.08,1.0],[1.12,1.02,1.34]]
 const RANKS = ["Cadet","Pilot","Lieutenant","Captain","Major","Commander","Ace"]
-var data = {"xp":0,"credits":0,"owned":["Kestrel"],"selected":"Kestrel","upgrades":{"speed":0,"armor":0,"missiles":0,"flares":0},"cleared":[],"scores":[]}
+var data = {"xp":0,"credits":0,"owned":["Kestrel"],"selected":"Kestrel","upgrades":{"speed":0,"armor":0,"missiles":0,"flares":0},"cleared":[],"scores":[],"campaign":{}}
+var campaign = CAMPAIGN.new()
 var path = "user://pilot.json"
 var payout = [0,0]
 
@@ -27,8 +29,12 @@ func load_profile():
 		if typeof(v.get(key))==TYPE_ARRAY:
 			for x in v[key]:
 				if typeof(x) in [TYPE_INT,TYPE_FLOAT]: data[key].append(int(x))
+	if typeof(v.get("campaign")) == TYPE_DICTIONARY:
+		campaign.load_state(v.get("campaign"))
+		data.campaign = campaign.to_dict()
 
 func save():
+	data.campaign = campaign.to_dict()
 	return SAVE_STORE.write_json(path,data,SAVE_VERSION)
 
 func rank_name(): return RANKS[mini(6,int(data.xp/500))]
