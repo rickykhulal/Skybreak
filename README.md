@@ -59,6 +59,8 @@ The tracker processes images locally. Controls, the reduced JPEG preview and rec
 | Select target | R | Second hand fist | X |
 | Flares | C | Second hand open | Y |
 | Change pinch action | [ or ] | Second hand swipe | D-pad left / right |
+
+In **Settings → Controls → Configure bindings**, remap keyboard axes, combat actions, gamepad axes and buttons, or system shortcuts. The Controls page also has mouse aim, pitch inversion, controller dead zone and response-curve options. Mouse aim steers toward the pointer's position relative to the center of the game window.
 | Campaign payload | H | Use keyboard | Use keyboard |
 | Cycle view | V | — | Back |
 | Pause | P or Esc | — | Start |
@@ -98,7 +100,7 @@ The game starts in a 1280 × 720 window with a 1600 × 900 interface design, Hig
 
 Open `%APPDATA%/Godot/app_userdata/Skybreak` in Explorer for `pilot.json`, `settings.json` and `logs/skybreak.log`. Back up your pilot file before changing installations. For a settings reset, exit the game and rename `settings.json`. Tracker logs are in `%LOCALAPPDATA%/Skybreak/tracker.log`. Gameplay tuning, difficulty values, defaults and input timing are in `game/data/tuning.json`. [Tracker details](docs/Tracker.md) cover mapping, calibration and diagnostics.
 
-**Measurement limits.** F3 reports FPS and the age of an accepted control packet, measured from the tracker frame timestamp. This excludes exposure, camera buffering before capture and display scanout. Synthetic UDP tests exercise timing and recovery. On one GTX 1650 the opening flight averaged 93.5 FPS at 1920 × 1080 on High with the cap disabled, after warm-up. See [the full conditions](docs/Tests.md). Physical hand-to-screen timing under 80 ms remains unverified. A second-PC install, real camera lighting, headset and gamepad feel remain hands-on checks.
+**Measurement limits.** F3 reports FPS and the age of an accepted control packet, measured from the tracker frame timestamp. This excludes exposure, camera buffering before capture and display scanout. Synthetic UDP tests exercise timing and recovery. The current 720p benchmark varied sharply between presets, so it does not establish a frame-rate target. The earlier 1080p High measurement belongs to the previous validation run. See [the full conditions and results](docs/Tests.md). Physical hand-to-screen timing under 80 ms remains unverified. A second-PC install, real camera lighting, headset and gamepad feel remain hands-on checks.
 
 ## Run and build from source
 
@@ -136,7 +138,7 @@ Close each instance before the next launch. The [acceptance checklist](docs/04-M
 | M4 | `./.tools/godot.exe --path game` | Complete a lesson, launch a campaign flight, check hangar and audio, restart and confirm saved progress. |
 | M5 | `powershell -ExecutionPolicy Bypass -File tools/build.ps1` | Close the editor and launch `./build/Skybreak.exe`. Test first with the keyboard, then with the tracker. Compare graphics presets using F3. |
 
-For a local graphics benchmark, close the game and run `./.tools/godot_console.exe --path game --script res://tests/benchmark.gd`. Leave its window visible and keep the size fixed. It warms up for 72 frames and measures the next 210 frames per preset. Compare FPS and median and 95th-percentile frame times. The preset numbers are 0 for Low, 1 for Medium, 2 for High and 3 for Ultra.
+For a local graphics benchmark, close the game and run `./.tools/godot_console.exe --path game --resolution 1280x720 --audio-driver Dummy --script res://tests/benchmark.gd`. Leave its window visible and keep the size fixed. It warms up for 180 frames and measures the next 300 frames per preset. Compare FPS and median and 95th-percentile frame times across repeated runs. The preset numbers are 0 for Low, 1 for Medium, 2 for High and 3 for Ultra.
 
 ### Automated tests
 
@@ -145,6 +147,7 @@ Run tracker setup first and close any game and tracker instances. For the full s
 ```powershell
 ./.venv/Scripts/python.exe -m unittest discover -s gesture -v
 ./.tools/godot_console.exe --headless --path game --script res://tests/flight_test.gd
+./.tools/godot_console.exe --headless --path game --script res://tests/input_test.gd
 ./.tools/godot_console.exe --headless --path game --script res://tests/profile_test.gd
 ./.tools/godot_console.exe --headless --path game --script res://tests/mission_test.gd
 ./.tools/godot_console.exe --headless --path game --script res://art/fleet_test.gd

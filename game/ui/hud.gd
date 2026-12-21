@@ -1,5 +1,7 @@
 extends "res://ui/ink.gd"
 var debug=false
+var tuning_debug=false
+var tuning_cursor=0
 var map_open=false
 var board_open=false
 var dragging=false
@@ -61,7 +63,8 @@ func _draw():
 	warnings()
 	if map_open: map_screen()
 	if board_open: board()
-	if debug: telemetry()
+	if debug and OS.is_debug_build(): telemetry()
+	if tuning_debug and OS.is_debug_build(): tuning_panel()
 
 func compass():
 	var head=fposmod(rad_to_deg(f.heading),360.)
@@ -335,11 +338,33 @@ func telemetry():
 	var rows=["FPS  %d    /    3D  %d%%"%[Engine.get_frames_per_second(),game.settings.scale*100],"CAPTURE TO PHYSICS   "+latency,"TRACKER   "+r.status.to_upper(),"ROLL %+0.2f   PITCH %+0.2f   YAW %+0.2f"%[p.get("roll",0),p.get("pitch",0),p.get("yaw",0)],"THROTTLE %+.2f  /  SEQ %d"%[p.get("throttle",0),p.get("seq",0)],"AOA %.1f DEG  /  ENGINE %d%%"%[rad_to_deg(f.aoa),f.engine*100]]
 	for i in rows.size(): micro(54,187+i*29,rows[i],CYAN if i<2 else WHITE,16)
 
+func adjust_tuning(direction):
+	match tuning_cursor:
+		0: f.cfg.roll_rate=clampf(f.cfg.roll_rate+direction*.1,.8,3.5)
+		1: f.cfg.pitch_rate=clampf(f.cfg.pitch_rate+direction*.02,.2,.8)
+		2: f.cfg.yaw_rate=clampf(f.cfg.yaw_rate+direction*.02,.2,.8)
+		3: f.cfg.stall_speed=clampf(f.cfg.stall_speed+direction,48,80)
+		4: f.cfg.g_limits[f.level]=clampf(f.cfg.g_limits[f.level]+direction*.25,4,12)
+
+func tuning_panel():
+	var labels=["ROLL RATE","PITCH RATE","YAW RATE","STALL SPEED","%s G LIMIT"%[ ["ARCADE","NORMAL","REALISTIC"][f.level] ]]
+	var values=["%.2f rad/s"%f.cfg.roll_rate,"%.2f rad/s"%f.cfg.pitch_rate,"%.2f rad/s"%f.cfg.yaw_rate,"%.0f m/s"%f.cfg.stall_speed,"%.2f g"%f.cfg.g_limits[f.level]]
+	box(1117,149,445,290,Color(.012,.033,.052,.94))
+	edge(1117,149,445,290,GOLD,1.5)
+	micro(1140,179,"DEBUG TUNING  /  F4 CLOSE",GOLD,16)
+	for i in labels.size():
+		var y=220+i*39
+		var selected=i==tuning_cursor
+		if selected: box(1130,y-23,417,32,Color(.12,.22,.27,.9))
+		micro(1144,y,labels[i],WHITE if selected else DIM,15)
+		micro(1520,y,values[i],CYAN if selected else WHITE,15,2)
+	micro(1140,421,"UP / DOWN SELECT     LEFT / RIGHT ADJUST",DIM,12)
+
 func cockpit():
 	for sign_x in [-1,1]:
 		var x=800+sign_x*800
 		draw_colored_polygon([Vector2(x,174),Vector2(x-sign_x*32,221),Vector2(x-sign_x*249,806),Vector2(x,888)],DARK)
-	draw_arc(Vector2(800,1050),1010,PI*1.19,PI*1.81,88,Color(.035,.056,.084,.91),24,true)
+	# Keep the windshield opening clear so the flight tape remains readable.
 	draw_colored_polygon([Vector2(0,830),Vector2(490,786),Vector2(597,701),Vector2(1003,701),Vector2(1110,786),Vector2(1600,830),Vector2(1600,900),Vector2(0,900)],Color("0c151f"))
 	for i in 2:
 		var p=Vector2(551+498*i,823)

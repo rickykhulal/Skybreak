@@ -30,6 +30,8 @@ var clock=0.
 var testing=false
 var cam_bank=0.
 var closing=false
+var camera_velocity=Vector3.ZERO
+var camera_spring_pos=Vector3.ZERO
 
 func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): shutdown()
@@ -58,6 +60,7 @@ func _ready():
 	flight.cfg=tuning.flight
 	flight.reset()
 	input.setup(settings,tuning.input)
+	apply_sync_settings()
 	add_child(world)
 	world.period=tuning.world.day_seconds
 	world.setup(settings)
@@ -85,6 +88,14 @@ func export_check():
 	if DisplayServer.get_name()!="headless":
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://export-menu.png")
+		panel.show_page("settings")
+		panel.section=1
+		panel.cursor=1
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("user://export-settings.png")
+		panel.show_page("bindings_system")
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("user://export-bindings.png")
 	panel.activate("campaign")
 	panel.activate("brief/0")
 	panel.activate("fly")
@@ -92,6 +103,13 @@ func export_check():
 	if DisplayServer.get_name()!="headless":
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://export-flight.png")
+		camera_mode=1
+		update_camera(0.0)
+		for i in 12: await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("user://export-cockpit.png")
+		camera_mode=0
+		update_camera(0.0)
 	pause_game()
 	resume_game()
 	if state=="playing" and mission.id==0 and elapsed>0.1 and flight.pos.is_finite():
@@ -108,6 +126,10 @@ func load_settings():
 		var x=disk.get(key)
 		if typeof(settings[key])==TYPE_BOOL:
 			if typeof(x)==TYPE_BOOL: settings[key]=x
+		elif typeof(settings[key])==TYPE_DICTIONARY and typeof(x)==TYPE_DICTIONARY:
+			for subkey in settings[key]:
+				var sub=x.get(subkey)
+				if typeof(sub)==typeof(settings[key][subkey]): settings[key][subkey]=sub
 		elif typeof(x) in [TYPE_INT,TYPE_FLOAT] and is_finite(x): settings[key]=x
 	for key in ["quality","weather","time","difficulty"]:
 		settings[key]=clampi(int(settings[key]),0,{"quality":3,"weather":4,"time":4,"difficulty":2}[key])
@@ -117,11 +139,18 @@ func load_settings():
 		settings[field]=clampf(settings[field],limits[0],limits[1])
 	settings.preview_x=clampf(settings.preview_x,8,1370)
 	settings.preview_y=clampf(settings.preview_y,8,709)
+	settings.dead_zone=clampf(float(settings.dead_zone),0.0,0.4)
+	settings.response_curve=clampf(float(settings.response_curve),0.5,2.0)
+	settings.camera_fov=clampf(float(settings.camera_fov),55.0,78.0)
+	settings.shake_strength=clampf(float(settings.shake_strength),0.0,1.0)
 
 func save_settings():
 	if testing: return
 	var file=FileAccess.open("user://settings.json",FileAccess.WRITE)
 	if file: file.store_string(JSON.stringify(settings,"  "))
+
+func apply_sync_settings():
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if settings.get("vsync",true) else DisplayServer.VSYNC_DISABLED)
 
 func calibrate():
 	input.calibrate()
@@ -156,6 +185,7 @@ func start(id):
 	mission.begin(id)
 	if slice==2: squad.spawn("Wasp",0,flight.pos+Vector3.FORWARD*730).role="drone"
 	player.transform=Transform3D(flight.basis,flight.pos)
+	player.reset_physics_interpolation()
 	hud.reset()
 	panel.show_page("")
 	update_camera(0.)
@@ -182,6 +212,7 @@ func home():
 	effects.reset()
 	flight.reset()
 	fit_player()
+	player.reset_physics_interpolation()
 	world.set_slice(false)
 	camera_mode=0
 	hud.reset()
@@ -202,38 +233,63 @@ func resume_game():
 		panel.show_page("")
 
 func _input(event):
+	# Binding capture gets first refusal so a key being assigned cannot also
+	# pause the flight or trigger another global shortcut.
+	if panel.binding_target:
+		panel.handle(event)
+		return
+	if input.matches_system_action("fullscreen",event):
+		var full=DisplayServer.window_get_mode()==DisplayServer.WINDOW_MODE_FULLSCREEN
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		return
+	if input.matches_system_action("help",event):
+		if state=="playing": pause_game()
+		panel.toggle_help()
+		return
+	if input.matches_system_action("calibrate",event):
+		calibrate()
+		return
+	if input.matches_system_action("preview",event):
+		settings.preview=not settings.preview
+		save_settings()
+		return
+	if input.matches_system_action("pause",event):
+		if state=="pause": resume_game()
+		elif state=="playing": pause_game()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode==KEY_F11:
-			var full=DisplayServer.window_get_mode()==DisplayServer.WINDOW_MODE_FULLSCREEN
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+		if event.keycode==KEY_F4 and hud.tuning_debug:
+			hud.tuning_debug=false
+			hud.queue_redraw()
 			return
-		if event.keycode==KEY_F1:
-			if state=="playing": pause_game()
-			panel.toggle_help()
+		if event.keycode==KEY_F3 and OS.is_debug_build(): hud.debug=not hud.debug
+		if event.keycode==KEY_F4 and OS.is_debug_build():
+			hud.tuning_debug=not hud.tuning_debug
+			hud.queue_redraw()
 			return
-		if event.keycode==KEY_F3: hud.debug=not hud.debug
-		if event.keycode==KEY_P:
-			if state=="pause": resume_game()
-			else: pause_game()
+		if OS.is_debug_build() and hud.tuning_debug and event.keycode in [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]:
+			if event.keycode==KEY_UP: hud.tuning_cursor=posmod(hud.tuning_cursor-1,5)
+			elif event.keycode==KEY_DOWN: hud.tuning_cursor=posmod(hud.tuning_cursor+1,5)
+			else: hud.adjust_tuning(1 if event.keycode==KEY_RIGHT else -1)
+			hud.queue_redraw()
 			return
 	if state!="playing":
 		panel.handle(event)
 		return
-	if event is InputEventJoypadButton and event.pressed:
-		if event.button_index==JOY_BUTTON_START: pause_game()
-		if event.button_index==JOY_BUTTON_BACK: camera_mode=(camera_mode+1)%4
-	if event is InputEventKey and event.pressed and not event.echo:
-		match event.keycode:
-			KEY_ESCAPE:
-				if hud.map_open or hud.board_open: hud.reset()
-				else: pause_game()
-			KEY_M: hud.map_open=not hud.map_open; hud.board_open=false
-			KEY_TAB: hud.board_open=not hud.board_open; hud.map_open=false
-			KEY_V:
-				camera_mode=(camera_mode+1)%4
-				notify(["Chase","Cockpit","Cinematic","Free orbit   /   Right drag + wheel"][camera_mode])
-			KEY_J: calibrate()
-			KEY_I: settings.preview=not settings.preview; save_settings()
+	if input.matches_system_action("camera",event):
+		camera_mode=(camera_mode+1)%4
+		notify(["Chase","Cockpit","Cinematic","Free orbit   /   Right drag + wheel"][camera_mode])
+		return
+	if input.matches_system_action("map",event):
+		hud.map_open=not hud.map_open; hud.board_open=false
+		return
+	if input.matches_system_action("board",event):
+		hud.board_open=not hud.board_open; hud.map_open=false
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		if hud.map_open or hud.board_open: hud.reset()
+		else: pause_game()
+		return
 	if hud.handle(event): return
 	if camera_mode==3:
 		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
@@ -252,11 +308,12 @@ func _physics_process(dt):
 		if death<=0: finish(false,"Aircraft lost on impact" if flight.crashed else "Airframe integrity lost")
 		return
 	elapsed+=dt
+	if settings.get("mouse_aim",false) and input.status!="tracking": apply_mouse_aim()
 	flight.step(dt,controls,world.height_at(flight.pos.x,flight.pos.z))
 	player.transform=Transform3D(flight.basis,flight.pos)
 	fleet.animate(player,dt,controls,flight.gear_pos,flight.throttle)
 	squad.tick(dt)
-	if mission.id==1 and Input.is_physical_key_pressed(KEY_H): combat.drop()
+	if mission.id==1 and controls.get("bomb",false): combat.drop()
 	combat.tick(dt)
 	effects.tick(dt)
 	if flight.hp<=0 or flight.crashed:
@@ -274,6 +331,8 @@ func update_camera(dt):
 		var view=Vector3(.12,-.165,-1).normalized()
 		camera.fov=39
 		camera.position=center-view*23.0
+		camera_spring_pos=camera.position
+		camera_velocity=Vector3.ZERO
 		camera.look_at(center,Vector3.UP)
 		var p=center+camera.basis.x*5.46+Vector3.UP*(.26*sin(a)-.2)
 		player.transform=Transform3D(Basis(Vector3.UP,2.17+.068*sin(a))*Basis(Vector3.RIGHT,-.082)*Basis(Vector3.BACK,.37+.046*cos(a)),p)
@@ -289,22 +348,51 @@ func update_camera(dt):
 	player.visible=camera_mode!=1
 	match camera_mode:
 		0:
-			camera.fov=63.+(6. if f.boost else 0.)
-			camera.position=t+b.z*23.5+up*6.8
-			camera.look_at(t-b.z*120.-up*1.9,up)
+			var desired=t+b.z*23.5+up*6.8
+			var look_at=t-b.z*120.-up*1.9+b.x*clampf(f.roll*20.0,-20.0,20.0)
+			if dt<=0.0:
+				camera_spring_pos=desired
+				camera_velocity=Vector3.ZERO
+			else:
+				var omega=5.5
+				var offset=camera_spring_pos-desired
+				var spring=camera_velocity+omega*offset
+				var decay=exp(-omega*dt)
+				camera_spring_pos=desired+(offset+spring*dt)*decay
+				camera_velocity=(camera_velocity-omega*spring*dt)*decay
+			camera.position=camera_spring_pos
+			camera.look_at(look_at,up)
+			camera.fov=clampf(float(settings.camera_fov)+clampf((f.speed-190.0)*0.035,0.0,9.0)+(5.0 if f.boost else 0.0),50.0,100.0)
 		1:
-			camera.fov=78.
+			camera_velocity=Vector3.ZERO
+			camera.fov=clampf(float(settings.camera_fov)+15.0,60.0,105.0)
 			camera.transform=Transform3D(b,t+b*player.get_meta("cockpit",Vector3.ZERO))
 		2:
-			camera.fov=46.
+			camera_velocity=Vector3.ZERO
+			camera.fov=clampf(float(settings.camera_fov)-17.0,40.0,80.0)
 			camera.position=t+Vector3(sin(elapsed*.31)*30.,9.,cos(elapsed*.31)*30.)
 			camera.look_at(t-b.z*1.3,Vector3.UP)
 		3:
-			camera.fov=57.
+			camera_velocity=Vector3.ZERO
+			camera.fov=clampf(float(settings.camera_fov)-6.0,45.0,90.0)
 			camera.position=t+Vector3.BACK.rotated(Vector3.RIGHT,-orbit.y).rotated(Vector3.UP,orbit.x)*orbit.z
 			camera.look_at(t,Vector3.UP)
-	camera.position.y=maxf(camera.position.y,world.height_at(camera.position.x,camera.position.z)+1.5)
-	if settings.shake: camera.position+=b*Vector3(sin(clock*109),cos(clock*87),0)*(.16*combat.shake+float(f.boost)*.039)
+	if camera_mode!=0: camera_spring_pos=camera.position
+	camera_spring_pos.y=maxf(camera_spring_pos.y,world.height_at(camera_spring_pos.x,camera_spring_pos.z)+1.5)
+	var shake=1.0 if settings.shake else 0.0
+	shake*=float(settings.get("shake_strength",0.8))
+	camera.position=camera_spring_pos+b*Vector3(sin(clock*109),cos(clock*87),0)*shake*(.16*combat.shake+float(f.boost)*.039)
+
+func apply_mouse_aim():
+	if state!="playing": return
+	var size=get_viewport().get_visible_rect().size
+	if size.x<1.0 or size.y<1.0: return
+	var offset=(get_viewport().get_mouse_position()-size*.5)/(size*.5)
+	var target_roll=clampf(offset.x*float(settings.roll),-1.0,1.0)
+	var pitch_direction=-1.0 if settings.get("pitch_invert",false) else 1.0
+	var target_pitch=clampf(-offset.y*float(settings.pitch)*pitch_direction,-1.0,1.0)
+	if absf(controls.get("roll",0.0))<0.001: controls.roll=target_roll
+	if absf(controls.get("pitch",0.0))<0.001: controls.pitch=target_pitch
 
 func _process(dt):
 	clock+=dt

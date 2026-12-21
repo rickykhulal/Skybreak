@@ -11,9 +11,19 @@ var slide_rect=Rect2()
 var section=0
 var focus_was_mouse=false
 var hover=Vector2(-1,-1)
+var binding_target=""
 var s
 const OPTIONS={"quality":["Low","Medium","High","Ultra"],"time":["Dawn","Noon","Sunset","Night","Cycle"],"weather":["Clear","Overcast","Rain","Fog","Storm"],"difficulty":["Arcade","Normal","Realistic"],"fps":[30,45,60,75,90,120,144]}
-const SLIDERS={"roll":[.25,2.],"pitch":[.25,2.],"yaw":[.25,2.],"scale":[.5,1.],"master":[0.,1.],"music":[0.,1.],"sfx":[0.,1.]}
+const SLIDERS={"roll":[.25,2.],"pitch":[.25,2.],"yaw":[.25,2.],"scale":[.5,1.],"dead_zone":[0.,.4],"response_curve":[.5,2.],"camera_fov":[55.,78.],"shake_strength":[0.,1.],"master":[0.,1.],"music":[0.,1.],"sfx":[0.,1.]}
+const CONTROL_FIELDS=[["Mouse aim","mouse_aim"],["Invert pitch","pitch_invert"],["Controller dead zone","dead_zone"],["Response curve","response_curve"],["Camera FOV","camera_fov"],["Shake strength","shake_strength"],["VSync","vsync"]]
+const KEY_AXIS_SLOTS=["pitch_negative","pitch_positive","roll_negative","roll_positive","yaw_negative","yaw_positive","throttle_negative","throttle_positive"]
+const KEY_AXIS_LABELS=["Pitch down","Pitch up","Roll left","Roll right","Yaw left","Yaw right","Throttle down","Throttle up"]
+const AXIS_SLOTS=["pitch","roll","yaw","throttle"]
+const AXIS_LABELS=["Pitch axis","Roll axis","Yaw axis","Throttle axis"]
+const ACTION_SLOTS=["gun","missile","lock","flare","boost","gear","prev","next"]
+const ACTION_LABELS={"gun":"Fire guns","missile":"Launch missile","lock":"Lock target","flare":"Release flares","boost":"Boost","gear":"Landing gear","prev":"Previous weapon","next":"Next weapon"}
+const SYSTEM_SLOTS=["pause","camera","map","board","calibrate","preview","fullscreen","bomb","help"]
+const SYSTEM_LABELS={"pause":"Pause flight","camera":"Change view","map":"Toggle map","board":"Mission board","calibrate":"Calibrate hand input","preview":"Camera preview","fullscreen":"Fullscreen","bomb":"Drop bomb","help":"Controls help"}
 const FIELDS=[[["Quality","quality"],["Render scale","scale"],["Frame cap","fps"],["Time of day","time"],["Weather","weather"],["Sun shadows","shadows"],["Ambient occlusion","ssao"],["Bloom","bloom"],["Motion blur","blur"],["Tone mapping","tonemap"],["Lens flare","lens"],["Film grain","grain"],["Camera shake","shake"]],[["Flight model","difficulty"],["Gesture input","gestures"],["Camera preview","preview"],["Roll sensitivity","roll"],["Pitch sensitivity","pitch"],["Yaw sensitivity","yaw"]],[["Master","master"],["Music","music"],["Flight + radio","sfx"]]]
 
 func setup(g):
@@ -24,7 +34,10 @@ func show_page(p,remember=false):
 	if remember: history.append([page,cursor])
 	else: history.clear()
 	page=p
+	binding_target=""
 	cursor=0
+	if p=="bindings_gamepad": cursor=1
+	elif p=="bindings_system": cursor=2
 	elapsed=0.
 	sliding=""
 	items.clear()
@@ -58,10 +71,15 @@ func change(k,direction=1):
 		else: s[k]=values[n] if k=="fps" else n
 	else: s[k]=not s[k]
 	game.graphics.apply()
+	if k=="vsync": game.apply_sync_settings()
 	game.save_settings()
 
 func activate(key,direction=1):
 	game.sound.play_event("click")
+	if key.begins_with("bind/"):
+		binding_target=key.substr(5)
+		queue_redraw()
+		return
 	var value=key.get_slice("/",1)
 	match key.get_slice("/",0):
 		"brief": choice=int(value); show_page("briefing",true)
@@ -81,7 +99,86 @@ func activate(key,direction=1):
 		"set": change(value,direction)
 		"section": section=int(value); cursor=section; items.clear()
 		"calibrate": game.calibrate()
+		"bindings": show_page("bindings",true)
+		"bindings_keyboard": show_page("bindings_keyboard",true)
+		"bindings_gamepad": show_page("bindings_gamepad",true)
+		"bindings_system": show_page("bindings_system",true)
+		"reset_keyboard": reset_bindings("key")
+		"reset_gamepad": reset_bindings("pad")
+		"reset_system": reset_bindings("system")
 		_: show_page(key,true)
+
+func reset_bindings(device):
+	var defaults=game.input.DEFAULT_BINDINGS
+	var groups=["keyboard_axes","keyboard_actions"] if device=="key" else (["pad_axes","pad_actions"] if device=="pad" else ["system_keys","system_pad"])
+	for group in groups: s.bindings[group]=defaults[group].duplicate(true)
+	game.save_settings()
+	var device_name="Keyboard" if device=="key" else ("Gamepad" if device=="pad" else "System")
+	game.notify("%s bindings restored"%device_name)
+	queue_redraw()
+
+func binding_label(target):
+	var parts=target.split("/")
+	if parts.size()!=2: return "BIND"
+	var device=parts[0]
+	var slot=parts[1]
+	if device=="syskey":
+		var code=int(s.bindings.system_keys[slot])
+		return OS.get_keycode_string(code) if code>0 else "Unbound"
+	if device=="syspad":
+		var button_id=int(s.bindings.system_pad[slot])
+		return pad_button_name(button_id) if button_id>=0 else "Unbound"
+	if device=="key":
+		if slot in ACTION_SLOTS: return OS.get_keycode_string(int(s.bindings.keyboard_actions[slot]))
+		var axis=slot.get_slice("_",0)
+		var index=1 if slot.ends_with("positive") else 0
+		return OS.get_keycode_string(int(s.bindings.keyboard_axes[axis][index]))
+	if slot in ACTION_SLOTS: return pad_button_name(int(s.bindings.pad_actions[slot]))
+	var axis_binding=s.bindings.pad_axes[slot]
+	if typeof(axis_binding)==TYPE_DICTIONARY: return "LT / RT"
+	return pad_axis_name(int(axis_binding[0]))+(" +" if float(axis_binding[1])>0 else " -")
+
+func pad_button_name(index):
+	var names={0:"A",1:"B",2:"X",3:"Y",4:"Back",5:"Guide",6:"Start",7:"L stick",8:"R stick",9:"LB",10:"RB",11:"D-pad Up",12:"D-pad Down",13:"D-pad Left",14:"D-pad Right",15:"Misc",16:"Paddle 1",17:"Paddle 2",18:"Paddle 3",19:"Paddle 4",20:"Touchpad"}
+	return names.get(index,"Button %d"%index)
+
+func pad_axis_name(index):
+	var names={0:"Left X",1:"Left Y",2:"Right X",3:"Right Y",4:"LT",5:"RT",6:"Axis 6",7:"Axis 7",8:"Axis 8",9:"Axis 9"}
+	return names.get(index,"Axis %d"%index)
+
+func capture_binding(event):
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		binding_target=""
+		queue_redraw()
+		return
+	var parts=binding_target.split("/")
+	if parts.size()!=2: binding_target=""; return
+	var device=parts[0]
+	var slot=parts[1]
+	if device in ["key","syskey"] and event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_ESCAPE: binding_target=""; queue_redraw(); return
+		var code=int(event.physical_keycode if event.physical_keycode else event.keycode)
+		if code<=0: return
+		if device=="syskey": s.bindings.system_keys[slot]=code
+		elif slot in ACTION_SLOTS: s.bindings.keyboard_actions[slot]=code
+		else:
+			var axis=slot.get_slice("_",0)
+			var index=1 if slot.ends_with("positive") else 0
+			s.bindings.keyboard_axes[axis][index]=code
+		binding_target=""
+		game.save_settings()
+		queue_redraw()
+	elif device in ["pad","syspad"] and event is InputEventJoypadButton and event.pressed and (slot in ACTION_SLOTS or device=="syspad"):
+		if device=="syspad": s.bindings.system_pad[slot]=event.button_index
+		else: s.bindings.pad_actions[slot]=event.button_index
+		binding_target=""
+		game.save_settings()
+		queue_redraw()
+	elif device=="pad" and event is InputEventJoypadMotion and absf(event.axis_value)>=0.65 and slot in AXIS_SLOTS:
+		s.bindings.pad_axes[slot]=[event.axis,signf(event.axis_value)]
+		binding_target=""
+		game.save_settings()
+		queue_redraw()
 
 func adjust_slide(x):
 	var ratio=clampf((x-slide_rect.position.x)/slide_rect.size.x,0,1)
@@ -90,6 +187,9 @@ func adjust_slide(x):
 
 func handle(e):
 	if not page: return
+	if binding_target:
+		capture_binding(e)
+		return
 	if e is InputEventMouse:
 		hover=e.position
 		if e is InputEventMouseMotion and sliding:
@@ -199,6 +299,10 @@ func _draw():
 		"pause","quit","result": modal()
 		"help": guide()
 		"settings": settings_view()
+		"bindings": bindings_hub()
+		"bindings_keyboard": bindings_view("key")
+		"bindings_gamepad": bindings_view("pad")
+		"bindings_system": bindings_system_view()
 	draw_set_transform(Vector2.ZERO)
 	line(Vector2(85,823),Vector2(1516,823),LINE)
 	var status=game.input.status
@@ -264,8 +368,9 @@ func settings_view():
 	for i in 3:
 		button(518+i*247,127,232,61,["Graphics","Controls","Audio"][i],"section/"+str(i),i==section,"ON" if i==section else "")
 	micro(86,254,"SELECT TO CYCLE    /    DRAG TO ADJUST    /    LEFT OR RIGHT ARROW TO FINE-TUNE",DIM,15)
-	for i in FIELDS[section].size():
-		var field=FIELDS[section][i]
+	var fields=FIELDS[section] if section!=1 else FIELDS[1]+CONTROL_FIELDS
+	for i in fields.size():
+		var field=fields[i]
 		var x=85+int(i/7)*735
 		var y=280+(i%7)*63
 		var k=field[1]
@@ -279,23 +384,81 @@ func settings_view():
 			var v=inverse_lerp(SLIDERS[k][0],SLIDERS[k][1],s[k])
 			bar(slide.position.x,y+25,251,4,v,GOLD)
 			draw_circle(Vector2(slide.position.x+251*v,y+27),8,WHITE)
-			txt="%d%%"%roundi(s[k]*100)
+			if k in ["dead_zone","shake_strength"]: txt="%d%%"%roundi(s[k]*100)
+			elif k=="camera_fov": txt="%d°"%roundi(s[k])
+			else: txt="%.2f"%s[k]
 		elif k in OPTIONS: txt=str(int(s[k])) if k=="fps" else OPTIONS[k][int(s[k])]
 		else: txt="On" if s[k] else "Off"
 		micro(x+668,y+35,txt.to_upper(),GOLD if hot else CYAN,19,2)
 	if section==1:
-		micro(860,320,"CAMERA    /    "+game.input.status.to_upper(),GOLD,18)
-		para(860,386,"Hold one relaxed hand steady for three seconds. Keep the palm facing the camera. Keyboard inputs always take priority on the axes you move.",520,23)
-		bar(860,531,495,7,game.input.packet.get("cal",0),CYAN)
-		button(860,572,375,59,"Recalibrate","calibrate",false,"J")
+		micro(860,658,"TRACKER  /  "+game.input.status.to_upper(),GOLD,16)
+		button(820,674,355,59,"Configure bindings","bindings",true)
+		button(1190,674,325,59,"Recalibrate","calibrate",false,"J")
 	button(85,746,218,56,"Back","back")
+
+func bindings_hub():
+	title(83,185,"INPUT BINDINGS",76)
+	micro(86,254,"CHOOSE A DEVICE TO CONFIGURE",DIM,16)
+	button(85,316,560,76,"Keyboard controls","bindings_keyboard",true)
+	button(85,412,560,76,"Gamepad controls","bindings_gamepad")
+	para(85,544,"Select a binding, then press a key or move the desired controller control. Escape cancels capture.",650,24)
+	button(85,746,218,56,"Back","back")
+
+func bindings_view(device):
+	title(83,185,"%s BINDINGS"%["KEYBOARD" if device=="key" else "GAMEPAD"],76)
+	button(85,220,210,50,"Keyboard","bindings_keyboard",device=="key")
+	button(307,220,210,50,"Gamepad","bindings_gamepad",device=="pad")
+	button(529,220,245,50,"System shortcuts","bindings_system")
+	micro(86,291,"FLIGHT AXES",GOLD,16)
+	micro(840,291,"COMBAT ACTIONS",GOLD,16)
+	if device=="key":
+		for i in KEY_AXIS_SLOTS.size():
+			var slot=KEY_AXIS_SLOTS[i]
+			button(85,309+i*51,675,43,KEY_AXIS_LABELS[i],"bind/key/"+slot,false,binding_label("key/"+slot))
+	else:
+		for i in AXIS_SLOTS.size():
+			var slot=AXIS_SLOTS[i]
+			button(85,309+i*94,675,60,AXIS_LABELS[i],"bind/pad/"+slot,false,binding_label("pad/"+slot))
+	for i in ACTION_SLOTS.size():
+		var slot=ACTION_SLOTS[i]
+		button(840,309+i*51,675,43,ACTION_LABELS[slot],"bind/%s/%s"%[device,slot],false,binding_label(device+"/"+slot))
+	if binding_target:
+		var mode="Press a key" if binding_target.begins_with("key/") else "Press a button or move an axis"
+		box(524,731,550,45,Color(.03,.12,.18,.95))
+		label(799,761,mode+"  /  Esc cancels",20,GOLD,BODY,1)
+	else:
+		button(840,746,295,56,"Restore defaults","reset_%s"%["keyboard" if device=="key" else "gamepad"])
+		button(85,746,218,56,"Back","back")
+
+func bindings_system_view():
+	title(83,185,"SYSTEM SHORTCUTS",76)
+	button(85,220,210,50,"Keyboard","bindings_keyboard")
+	button(307,220,210,50,"Gamepad","bindings_gamepad")
+	button(529,220,245,50,"System shortcuts","bindings_system",true)
+	micro(105,289,"ACTION",GOLD,16)
+	micro(458,289,"KEYBOARD",GOLD,16)
+	micro(990,289,"GAMEPAD",GOLD,16)
+	for i in SYSTEM_SLOTS.size():
+		var slot=SYSTEM_SLOTS[i]
+		var y=300+i*48
+		box(85,y,340,40,Color(.04,.09,.13,.86))
+		label(102,y+27,SYSTEM_LABELS[slot],19,WHITE)
+		button(445,y,510,40,binding_label("syskey/"+slot),"bind/syskey/"+slot,false,"KEY")
+		button(975,y,540,40,binding_label("syspad/"+slot),"bind/syspad/"+slot,false,"PAD")
+	if binding_target:
+		var mode="Press a key" if binding_target.begins_with("syskey/") else "Press a gamepad button"
+		box(524,746,550,45,Color(.03,.12,.18,.95))
+		label(799,776,mode+"  /  Esc cancels",20,GOLD,BODY,1)
+	else:
+		button(840,746,295,56,"Restore defaults","reset_system")
+		button(85,746,218,56,"Back","back")
 
 func guide():
 	title(80,183,"FLIGHT CONTROLS",72)
 	micro(86,234,"PRIMARY HAND",GOLD,18)
 	micro(582,234,"KEYBOARD",GOLD,18)
 	micro(974,234,"ACTION",GOLD,18)
-	var rows=[["Tilt wrist left / right","A / D","Bank left / right"],["Move down / up","W / S","Nose down / up"],["Move left / right","Q / E","Rudder left / right"],["Open palm / fist","Shift / Ctrl","Power up / brake"],["Pinch / peace sign","Space / F","Fire guns / launch when locked"],["Thumbs up / push forward","G / B","Landing gear / boost"],["Second hand fist / palm","R / C","Select target / flares"],["Second hand swipe","[  /  ]","Change pinch weapon"],["Camera controls","J / I","Recalibrate / show preview"],["Flight views","V / M / Tab","Change camera / map / mission"],["System","Esc or P / F3","Pause / telemetry"],["Bombing run","H","Drop over gold objective"]]
+	var rows=[["Tilt wrist left / right",binding_label("key/roll_negative")+" / "+binding_label("key/roll_positive"),"Bank left / right"],["Move down / up",binding_label("key/pitch_negative")+" / "+binding_label("key/pitch_positive"),"Nose down / up"],["Move left / right",binding_label("key/yaw_negative")+" / "+binding_label("key/yaw_positive"),"Rudder left / right"],["Open palm / fist",binding_label("key/throttle_positive")+" / "+binding_label("key/throttle_negative"),"Power up / brake"],["Pinch / peace sign",binding_label("key/gun")+" / "+binding_label("key/missile"),"Fire guns / launch when locked"],["Thumbs up / push forward",binding_label("key/gear")+" / "+binding_label("key/boost"),"Landing gear / boost"],["Second hand fist / palm",binding_label("key/lock")+" / "+binding_label("key/flare"),"Select target / flares"],["Second hand swipe",binding_label("key/prev")+" / "+binding_label("key/next"),"Change pinch weapon"],["Camera controls",binding_label("syskey/calibrate")+" / "+binding_label("syskey/preview"),"Recalibrate / show preview"],["Flight views",binding_label("syskey/camera")+" / "+binding_label("syskey/map")+" / "+binding_label("syskey/board"),"Change camera / map / mission"],["System","Esc or "+binding_label("syskey/pause"),"Pause / telemetry (F3)"],["Bombing run",binding_label("syskey/bomb"),"Drop over gold objective"]]
 	for i in rows.size():
 		var y=278+i*38
 		if i%2==0: box(82,y-26,1436,37,Color(.48,.7,.9,.072))
