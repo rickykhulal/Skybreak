@@ -6,6 +6,21 @@ uniform sampler2D alloy : hint_normal, filter_linear_mipmap_anisotropic, repeat_
 varying vec3 local_point;
 varying vec3 local_normal;
 
+float plate_hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453123);
+}
+
+float plate_noise(vec2 p) {
+	vec2 cell = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = plate_hash(cell);
+	float b = plate_hash(cell + vec2(1.0,0.0));
+	float c = plate_hash(cell + vec2(0.0,1.0));
+	float d = plate_hash(cell + vec2(1.0,1.0));
+	return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
+
 void vertex() {
 	local_point = VERTEX;
 	local_normal = NORMAL;
@@ -40,8 +55,13 @@ void fragment() {
 		vec2 planar = (n.y >= max(n.z, n.x)) ? local_point.xz : ((n.x >= n.z) ? local_point.yz : local_point.xy);
 		vec2 uv = planar * vec2(0.59,0.44);
 		vec4 detail = texture(alloy,uv);
+		// Broad, quiet plate variation breaks up large paint areas without
+		// adding texture files or competing with the aircraft's livery.
+		float plate = plate_noise(planar * vec2(0.32,0.16));
+		float fine_plate = plate_noise(planar * vec2(1.7,0.82));
 		ALBEDO *= mix(0.48,1.055,detail.a);
-		ROUGHNESS += 0.15 * (1.0-detail.a);
+		ALBEDO *= 0.965 + plate * 0.07;
+		ROUGHNESS = clamp(0.35 + (plate - 0.5) * 0.12 + (fine_plate - 0.5) * 0.055 + 0.15 * (1.0-detail.a),0.26,0.64);
 		vec3 t = dFdx(VERTEX);
 		vec3 b = dFdy(VERTEX);
 		vec2 du = dFdx(uv);

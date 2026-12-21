@@ -300,6 +300,23 @@ func _wing(s,root,span,leading,tip,edge,back,level,thick,dihedral,colors=true):
 			var l = av.lerp(bv,seg)
 			var r = dv.lerp(cv,seg)
 			_stripe(l.lerp(r,0.1),l.lerp(r,0.78),l.lerp(r,0.78)+X*0.014,l.lerp(r,0.1)+X*0.014,SEAM,Y)
+		# Two shallow access plates add readable scale cues on the near wing
+		# without changing its silhouette or distant mesh.
+		for station in [0.23,0.52]:
+			var front0=av.lerp(bv,station)
+			var front1=av.lerp(bv,station+0.075)
+			var back0=dv.lerp(cv,station)
+			var back1=dv.lerp(cv,station+0.075)
+			var hatch_a=front0.lerp(back0,0.18)+Y*0.002
+			var hatch_b=front1.lerp(back1,0.18)+Y*0.002
+			var hatch_c=front1.lerp(back1,0.43)+Y*0.002
+			var hatch_d=front0.lerp(back0,0.43)+Y*0.002
+			batch.face(hatch_a,hatch_b,hatch_c,hatch_d,trim,Y)
+			var inset_a=front0.lerp(back0,0.20)+Y*0.004
+			var inset_b=front1.lerp(back1,0.20)+Y*0.004
+			var inset_c=front1.lerp(back1,0.41)+Y*0.004
+			var inset_d=front0.lerp(back0,0.41)+Y*0.004
+			batch.face(inset_a,inset_b,inset_c,inset_d,paint.lerp(trim,0.28),Y)
 		if colors:
 			var center = av.lerp(bv,0.51).lerp(dv.lerp(cv,0.51),0.39)
 			_crest(center,(bv-av)*0.135-Z*(tip-leading)*0.135,-Z*(edge-tip+back-leading)*0.087,Y,trim)

@@ -17,6 +17,7 @@ var hud=preload("res://ui/hud.gd").new()
 var panel=preload("res://ui/panel.gd").new()
 var player
 var camera=Camera3D.new()
+var cockpit_view=preload("res://art/cockpit.gd").new()
 var state="menu"
 var elapsed=0.
 var camera_mode=0
@@ -68,6 +69,8 @@ func _ready():
 	camera.far=30000
 	add_child(camera)
 	camera.current=true
+	cockpit_view.visible=false
+	add_child(cockpit_view)
 	for node in [squad,effects,combat,sound]:
 		add_child(node)
 		node.setup(self)
@@ -89,6 +92,9 @@ func export_check():
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://export-menu.png")
 		panel.show_page("settings")
+		panel.section=0
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("user://export-settings-graphics.png")
 		panel.section=1
 		panel.cursor=1
 		await RenderingServer.frame_post_draw
@@ -131,8 +137,8 @@ func load_settings():
 				var sub=x.get(subkey)
 				if typeof(sub)==typeof(settings[key][subkey]): settings[key][subkey]=sub
 		elif typeof(x) in [TYPE_INT,TYPE_FLOAT] and is_finite(x): settings[key]=x
-	for key in ["quality","weather","time","difficulty"]:
-		settings[key]=clampi(int(settings[key]),0,{"quality":3,"weather":4,"time":4,"difficulty":2}[key])
+	for key in ["quality","weather","time","difficulty","upscaler","antialiasing"]:
+		settings[key]=clampi(int(settings[key]),0,{"quality":3,"weather":4,"time":4,"difficulty":2,"upscaler":2,"antialiasing":2}[key])
 	settings.fps=clampi(settings.fps,30,240)
 	for field in panel.SLIDERS:
 		var limits=panel.SLIDERS[field]
@@ -324,6 +330,7 @@ func _physics_process(dt):
 	mission.tick(dt)
 
 func update_camera(dt):
+	cockpit_view.visible=state=="playing" and death<=0.0 and camera_mode==1
 	if state=="menu":
 		# Place the featured airframe against the sunset and keep the left third clear.
 		var a=clock*.23
@@ -382,6 +389,9 @@ func update_camera(dt):
 	var shake=1.0 if settings.shake else 0.0
 	shake*=float(settings.get("shake_strength",0.8))
 	camera.position=camera_spring_pos+b*Vector3(sin(clock*109),cos(clock*87),0)*shake*(.16*combat.shake+float(f.boost)*.039)
+	if cockpit_view.visible:
+		cockpit_view.global_transform=camera.global_transform
+		cockpit_view.update_instruments(f.speed,f.pos.y,f.heading,f.throttle)
 
 func apply_mouse_aim():
 	if state!="playing": return

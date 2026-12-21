@@ -39,7 +39,10 @@ void fragment() {
 	water *= sea_light*(.79+.48*a.x);
 	vec3 reflect_color = mix(sky,sea_light*.42,cloud);
 	vec3 specular = (pow(sun,1690.0)*5.0+pow(sun,90.0)*.12)*(1.0-cloud)*sky_tint;
-	float foam = (1.0-smoothstep(1.0,5.,depth))*smoothstep(.25,.6,b.b+.13*swell);
+	float foam_noise = b.b+.13*swell+n.x*.12;
+	float foam = (1.0-smoothstep(.8,5.,depth))*smoothstep(.23,.58,foam_noise);
+	float wash = (1.0-smoothstep(4.,17.,depth))*smoothstep(.28,.62,a.b+.12*swell)*.24;
+	vec3 shore_tint = mix(sea_light*.72,vec3(.68,.79,.78),clamp(max(sea_light.r,max(sea_light.g,sea_light.b))*.52,0.,1.));
 	vec3 rgb = mix(water,reflect_color,fresnel)+specular;
-	ALBEDO = mix(rgb,sea_light*.85,foam*.8);
+	ALBEDO = mix(rgb,shore_tint,clamp(foam*.86+wash,0.,1.));
 }

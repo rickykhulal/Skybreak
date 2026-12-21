@@ -53,7 +53,6 @@ func handle(e):
 
 func _draw():
 	if game.state!="playing": return
-	if game.camera_mode==1: cockpit()
 	if game.camera_mode in [0,1]: horizon()
 	contacts()
 	compass()
@@ -359,18 +358,3 @@ func tuning_panel():
 		micro(1144,y,labels[i],WHITE if selected else DIM,15)
 		micro(1520,y,values[i],CYAN if selected else WHITE,15,2)
 	micro(1140,421,"UP / DOWN SELECT     LEFT / RIGHT ADJUST",DIM,12)
-
-func cockpit():
-	for sign_x in [-1,1]:
-		var x=800+sign_x*800
-		draw_colored_polygon([Vector2(x,174),Vector2(x-sign_x*32,221),Vector2(x-sign_x*249,806),Vector2(x,888)],DARK)
-	# Keep the windshield opening clear so the flight tape remains readable.
-	draw_colored_polygon([Vector2(0,830),Vector2(490,786),Vector2(597,701),Vector2(1003,701),Vector2(1110,786),Vector2(1600,830),Vector2(1600,900),Vector2(0,900)],Color("0c151f"))
-	for i in 2:
-		var p=Vector2(551+498*i,823)
-		draw_circle(p,62,Color("1e3344"))
-		draw_circle(p,55,Color("06121d"))
-		draw_arc(p,47,2.43,7.04,44,LINE,5,true)
-		draw_arc(p,47,2.43,2.43+4.61*[f.throttle,f.fuel][i],44,CYAN,5,true)
-		micro(p.x,p.y+6,["PWR","FUEL"][i],WHITE,16,1)
-	micro(800,838,"NORTHSTAR    /    "+game.pilot.data.selected.to_upper(),CYAN,16,1)

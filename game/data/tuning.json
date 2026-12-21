@@ -70,6 +70,8 @@
   "world": {"day_seconds": 600},
   "defaults": {
     "quality": 2,
+    "upscaler": 2,
+    "antialiasing": 0,
     "time": 2,
     "weather": 0,
     "difficulty": 1,

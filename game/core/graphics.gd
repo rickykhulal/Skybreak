@@ -26,6 +26,9 @@ func apply():
 	var s=game.settings
 	var view=game.get_viewport()
 	view.scaling_3d_scale=clampf(s.scale,0.45,1)
+	view.scaling_3d_mode=[Viewport.SCALING_3D_MODE_BILINEAR,Viewport.SCALING_3D_MODE_FSR,Viewport.SCALING_3D_MODE_FSR2][clampi(int(s.upscaler),0,2)]
+	view.fsr_sharpness=0.16
+	view.screen_space_aa=[Viewport.SCREEN_SPACE_AA_DISABLED,Viewport.SCREEN_SPACE_AA_FXAA,Viewport.SCREEN_SPACE_AA_SMAA][clampi(int(s.antialiasing),0,2)]
 	view.use_occlusion_culling=true
 	Engine.max_fps=int(s.fps)
 	game.world.configure(s)
@@ -55,3 +58,22 @@ func tick(_dt):
 	mat.set_shader_parameter("stress",clampf((f.g-4.)*.135,0,.74) if on else 0.)
 	mat.set_shader_parameter("redout",clampf((-f.g-1.)*.16+game.combat.hurt*.58,0,.88) if on else 0.)
 	mat.set_shader_parameter("blur",(rush*.9+absf(f.rates.y)*.23) if on and game.settings.blur else 0.)
+	var heat_uv=Vector2(2.,2.)
+	var heat=0.
+	if on and game.camera_mode==0 and is_instance_valid(game.player) and game.player.visible:
+		var exhausts=game.player.get_meta("exhausts",PackedVector3Array())
+		var size=game.get_viewport().get_visible_rect().size
+		var center=Vector2.ZERO
+		var count=0
+		for exhaust in exhausts:
+			var point=game.player.global_transform*exhaust
+			if game.camera.is_position_behind(point): continue
+			center+=game.camera.unproject_position(point)
+			count+=1
+		if count>0 and size.x>0. and size.y>0:
+			heat_uv=(center/float(count))/size
+			heat=clampf(pow(float(f.throttle),3.)*.22+float(f.boost)*.48,0.,.68)
+	mat.set_shader_parameter("heat_uv",heat_uv)
+	mat.set_shader_parameter("heat",heat)
+	var canopy_rain=game.state=="playing" and game.camera_mode==1 and game.settings.weather in [2,4]
+	mat.set_shader_parameter("canopy_rain",.72 if canopy_rain else 0.)

@@ -30,5 +30,7 @@ Use the existing Barlow Condensed Bold Italic for large headings, Barlow SemiBol
 
 ## Performance and rights
 
-Target 60 FPS at 1920 × 1080 on the GTX 1650 for menu, chase and cockpit views, including representative combat and weather. This target is unverified for the current revision. Use a 16.67 ms frame-time budget and profile the busiest scene before adding persistent effects. Preserve lower-quality settings for weaker hardware. Phase 2 uses the existing project-original meshes, shaders, textures and audio. If an external asset is introduced, record its source, author, licence and required notices in docs/Assets.md before adding it to the build.
+Expose bilinear, FSR 1 and FSR 2 upscaling, plus Off, FXAA and SMAA screen-space anti-aliasing. The default uses FSR 2 with screen-space anti-aliasing off.
+
+Target 60 FPS at 1920 × 1080 on the GTX 1650 for menu, chase and cockpit views, including representative combat and weather. One clear-weather opening-flight sample reached 95.2 FPS at High with a 10.975 ms p95 frame time. Sustained combat, rain and storm performance remain unverified. Use a 16.67 ms frame-time budget and profile the busiest scene before adding persistent effects. Preserve lower-quality settings for weaker hardware. Phase 2 uses the existing project-original meshes, shaders, textures and audio. If an external asset is introduced, record its source, author, licence and required notices in docs/Assets.md before adding it to the build.
 

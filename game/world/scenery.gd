@@ -47,6 +47,23 @@ func _shed(x,y,z,tint):
 	for i in 7:
 		_box(x,y+12,z+9*i-27,58,10,.55,tint)
 
+func _runway_digit(x,z,digit):
+	var segments=[]
+	match digit:
+		0: segments=["top","upper_left","upper_right","lower_left","lower_right","bottom"]
+		2: segments=["top","upper_right","middle","lower_left","bottom"]
+		7: segments=["top","upper_right","lower_right"]
+		9: segments=["top","upper_left","upper_right","middle","lower_right","bottom"]
+	for segment in segments:
+		match segment:
+			"top": _box(x,18.31,z-5.2,7.7,.10,.8,ivory)
+			"middle": _box(x,18.31,z,7.7,.10,.8,ivory)
+			"bottom": _box(x,18.31,z+5.2,7.7,.10,.8,ivory)
+			"upper_left": _box(x-3.45,18.31,z-2.6,.8,.10,5.2,ivory)
+			"upper_right": _box(x+3.45,18.31,z-2.6,.8,.10,5.2,ivory)
+			"lower_left": _box(x-3.45,18.31,z+2.6,.8,.10,5.2,ivory)
+			"lower_right": _box(x+3.45,18.31,z+2.6,.8,.10,5.2,ivory)
+
 func _airfield():
 	_box(0,18.015,0,100,.05,1680,concrete)
 	_box(0,18.07,0,84,.08,1660,asphalt)
@@ -57,6 +74,17 @@ func _airfield():
 		_box(67,18.36,z,58,.12,.8,stripe)
 	_box(96,18.36,0,.8,.12,1494,stripe)
 	for i in range(-18,19): _box(0,18.21,i*40,1.4,.09,25,ivory)
+	# Add touchdown blocks and runway designators to the existing single batch.
+	for direction in [-1.,1.]:
+		for distance in [420.,515.,610.]:
+			for side in [-1.,1.]:
+				_box(side*11,18.25,direction*distance,1.7,.10,14,ivory)
+	for runway in 2:
+		var direction=-1. if runway==0 else 1.
+		var digits=[0,9] if runway==0 else [2,7]
+		var z=direction*672.
+		_runway_digit(-5.6,z,digits[0])
+		_runway_digit(5.6,z,digits[1])
 	for s in [-1,1]:
 		_box(s*39,18.21,0,1.15,.12,1655,ivory)
 		_box(s*16,18.21,-535,6.3,.12,58,ivory)
@@ -67,6 +95,13 @@ func _airfield():
 			_lamp(42*s,18.47,i*35,Color("ddefff") if abs(i)<19 else stripe)
 			_lamp(96+s*15,18.61,i*33,Color("5389ff"))
 		for i in 20: _lamp((i-9.5)*4,18.5,s*823,Color("3dffc5") if s>0 else Color("ff6351"))
+	for i in range(-17,18): _box(170,18.24,i*34,1.0,.08,14,stripe)
+	for i in range(-3,4):
+		var stand_z=i*112
+		_box(134,18.24,stand_z-29,38,.08,.9,stripe)
+		_box(134,18.24,stand_z+29,38,.08,.9,stripe)
+		_box(115,18.24,stand_z,.9,.08,58,stripe)
+		_box(153,18.24,stand_z,.9,.08,58,stripe)
 	for i in range(-4,5):
 		if i: _shed(232,18,i*114,hangar)
 	_box(221,26,10,42,16,81,ivory,.5)

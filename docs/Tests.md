@@ -33,7 +33,18 @@ The current 720p benchmark used a visible window, GTX 1650, sunset opening fligh
 | Low | 56% | 80.4 | 10.669 | 17.575 |
 | Ultra | 100% | 85.6 | 10.727 | 14.316 |
 
-The non-monotonic readings indicate substantial variation during this sample. Repeat across several clean runs before using it to estimate capacity or system requirements. No current 1080p or weaker-PC measurement is available for this revision. Shader compilation, effects, larger battles and background activity can add frame time. The normal frame cap is 60 FPS.
+The non-monotonic readings indicate substantial variation during this sample. Repeat across several clean runs before using it to estimate capacity or system requirements. Shader compilation, effects, larger battles and background activity can add frame time. The normal frame cap is 60 FPS.
+
+## 1080p opening-flight sample
+
+One visible-window run used the GTX 1650, FSR 2, an uncapped frame rate, disabled VSync and a 1920 × 1055 drawable area. The benchmark warmed for 180 frames and sampled 300 frames for each preset during the opening flight in clear weather. This sample did not include sustained combat, rain or storm effects. It records useful evidence for the 1080p target, but does not establish performance in representative combat and weather.
+
+| Quality | 3D scale | FPS | Median ms | P95 ms |
+|---|---:|---:|---:|---:|
+| High | 90% | 95.2 | 9.511 | 10.975 |
+| Medium | 74% | 131.8 | 7.537 | 8.958 |
+| Low | 56% | 199.2 | 4.913 | 6.155 |
+| Ultra | 100% | 89.4 | 11.152 | 13.325 |
 
 ## Reproduction
 
@@ -43,7 +54,7 @@ From the extracted project folder, close other game and tracker instances first.
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup_tracker.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Check
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1 -Graphics
-./.tools/godot_console.exe --path game --resolution 1280x720 --audio-driver Dummy --script res://tests/benchmark.gd
+./.tools/godot_console.exe --path game --resolution 1920x1080 --audio-driver Dummy --script res://tests/benchmark.gd
 ./.tools/godot.exe --path game --audio-driver Dummy --script res://tests/visual.gd
 ```
 
