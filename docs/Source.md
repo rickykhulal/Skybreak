@@ -1302,6 +1302,7 @@ var mission=preload("res://core/mission.gd").new()
 var pilot=preload("res://core/profile.gd").new()
 const SAVE_STORE = preload("res://core/save_store.gd")
 const SETTINGS_VERSION = 2
+const AIRFRAME_DAMAGE = preload("res://art/airframe_damage.gd")
 var sound=preload("res://core/sound.gd").new()
 var graphics=preload("res://core/graphics.gd").new()
 var hud=preload("res://ui/hud.gd").new()
@@ -1693,6 +1694,7 @@ func _physics_process(dt):
 	squad.tick(dt)
 	if mission.id==1 and controls.get("bomb",false): combat.drop()
 	combat.tick(dt)
+	AIRFRAME_DAMAGE.apply(player,flight.hp/100.0)
 	effects.tick(dt)
 	if flight.hp<=0 or flight.crashed:
 		death=1.35
@@ -1824,7 +1826,7 @@ config_version=5
 
 [application]
 config/name="Skybreak"
-config/version="1.2.0"
+config/version="1.2.1"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
@@ -2164,6 +2166,28 @@ uid://cdxll4b34mq6e
 
 ## WP4 • Aircraft
 
+### Skybreak/game/art/airframe_damage.gd
+
+````gdscript
+extends RefCounted
+## Per-aircraft damage uniforms retain shared mesh and material resources.
+
+static func apply(model: Node3D, health_fraction: float) -> void:
+	var damage = 1.0 - clampf(health_fraction, 0.0, 1.0)
+	if is_equal_approx(float(model.get_meta("airframe_damage", -1.0)), damage):
+		return
+	model.set_meta("airframe_damage", damage)
+	for part in model.get_children():
+		if part is MeshInstance3D and not part.name.begins_with("Plume") and not part.name.begins_with("HeatHaze"):
+			part.set_instance_shader_parameter("damage_amount", damage)
+````
+
+### Skybreak/game/art/airframe_damage.gd.uid
+
+````text
+uid://cvgsfyuslhw1n
+````
+
 ### Skybreak/game/art/cockpit.gd
 
 ````gdscript
@@ -2356,6 +2380,7 @@ extends RefCounted
 
 const SKIN = preload("res://art/skin.gdshader")
 const JET = preload("res://art/jet.gdshader")
+const HEAT_HAZE = preload("res://art/heat_haze.gdshader")
 const TYPES = ["Kestrel", "Wasp", "Vector", "Talon", "Atlas", "Manta", "Courier", "Spire", "Leviathan"]
 const METAL = Color(0.58,0.61,0.65,0.5)
 const STEEL = Color(0.27,0.30,0.34,0.5)
@@ -2377,6 +2402,8 @@ var trim: Color
 var accent: Color
 var skin: ShaderMaterial
 var jet: ShaderMaterial
+var heat_haze: ShaderMaterial
+var heat_haze_mesh: ArrayMesh
 var recipe: Dictionary
 var batch: Batch
 var simple = false
@@ -2428,6 +2455,9 @@ func _init():
 	skin.shader = SKIN
 	jet = ShaderMaterial.new()
 	jet.shader = JET
+	heat_haze = ShaderMaterial.new()
+	heat_haze.shader = HEAT_HAZE
+	heat_haze_mesh = _make_heat_haze_mesh()
 	# Tileable brushed alloy normal map with inset panel grooves and paired fasteners.
 	var tex = Image.create(256,256,false,Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
@@ -2472,7 +2502,7 @@ func make(kind: String, team: int) -> Node3D:
 			node.visibility_range_end = data.range
 			if part.name!="Body":
 				moving.append([part.name,node])
-			if part.name.begins_with("Plume"):
+			if part.name.begins_with("Plume") or part.name.begins_with("HeatHaze"):
 				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	model.set_meta("moving",moving)
 	model.set_meta("cycle",0.0)
@@ -2503,9 +2533,47 @@ func animate(model: Node3D, dt: float, controls: Dictionary, gear: float, power:
 			"Plume":
 				node.visible = power>0.16 or powerup
 				node.scale.z = (6.7 if powerup else 0.13+pow(power,3.0)*3.0)*(1.0+0.055*sin(71.0*t))
+			_:
+				if item[0].begins_with("HeatHaze"):
+					var strength = clampf((power-0.30)/0.70,0.0,0.72)
+					if powerup:
+						strength = 1.0
+					node.visible = strength>0.0
+					node.set_instance_shader_parameter("effect_strength",strength)
+					var width = 0.88+0.12*strength
+					node.scale = Vector3(width,width,1.12*(0.72+0.28*strength))
 
 func _save(name: String):
-	recipe.parts.append({"name":name, "pos":batch.origin, "mesh":batch.mesh(jet if name=="Plume" else skin)})
+	var material = heat_haze if name.begins_with("HeatHaze") else (jet if name=="Plume" else skin)
+	recipe.parts.append({"name":name, "pos":batch.origin, "mesh":batch.mesh(material)})
+
+func _make_heat_haze_mesh() -> ArrayMesh:
+	# A normalized, low-segment envelope keeps the shader local to the exhaust.
+	var rings = [Vector2(0.0,0.48),Vector2(0.26,0.73),Vector2(0.68,0.61),Vector2(1.18,0.28),Vector2(1.38,0.035)]
+	var segments = 10
+	var vertices = PackedVector3Array()
+	var normals = PackedVector3Array()
+	for ring_index in rings.size()-1:
+		var a = rings[ring_index]
+		var b = rings[ring_index+1]
+		for segment in segments:
+			var angle_a = TAU*segment/segments
+			var angle_b = TAU*(segment+1)/segments
+			var p0 = Vector3(cos(angle_a)*a.y,sin(angle_a)*a.y,a.x)
+			var p1 = Vector3(cos(angle_b)*a.y,sin(angle_b)*a.y,a.x)
+			var p2 = Vector3(cos(angle_b)*b.y,sin(angle_b)*b.y,b.x)
+			var p3 = Vector3(cos(angle_a)*b.y,sin(angle_a)*b.y,b.x)
+			for point in [p0,p1,p2,p0,p2,p3]:
+				vertices.append(point)
+				normals.append(Vector3(point.x,point.y,0.12).normalized())
+	var arrays = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	mesh.surface_set_material(0,heat_haze)
+	return mesh
 
 func _build(kind,team):
 	paint = Color("eae8da") if team==1 else Color("8d9cab")
@@ -2787,6 +2855,7 @@ func _outlet(p: Vector3,r: float):
 	_loft([[-0.18,r*0.8,r*0.8,0.0],[0.22,r*0.66,r*0.66,0.0],[0.68,r*0.49,r*0.49,0.0],[1.0,0.006,0.006,0.0]],HOT,p,14)
 	_save("Plume")
 	batch = save
+	recipe.parts.append({"name":"HeatHaze"+str(recipe.exhausts.size()),"pos":p,"mesh":heat_haze_mesh})
 	recipe.exhausts.append(p)
 
 func _cockpit(length=1.0):
@@ -3036,6 +3105,7 @@ func _check():
 		var model = fleet.make(kind,1)
 		var near_count = 0
 		var far_count = 0
+		var heat_hazes: Array = []
 		for child in model.get_children():
 			var triangles = child.mesh.surface_get_array_len(0)/3
 			if child.name=="Distant":
@@ -3043,7 +3113,28 @@ func _check():
 			else:
 				near_count += triangles
 			assert(child.mesh.get_aabb().size.is_finite())
+			if child.name.begins_with("HeatHaze"):
+				heat_hazes.append(child)
+		assert(heat_hazes.size()==model.get_meta("exhausts").size(),kind+" has one heat-haze envelope per exhaust")
+		for haze in heat_hazes:
+			assert(not haze.visible,kind+" heat haze is hidden at idle")
+			assert(is_zero_approx(float(haze.get_instance_shader_parameter("effect_strength"))),kind+" idle strength is zero")
+			assert(haze.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,kind+" heat haze does not cast shadows")
+			assert(haze.mesh.surface_get_material(0).shader==Fleet.HEAT_HAZE,kind+" heat haze uses its dedicated shader")
 		assert(far_count>0 and far_count<near_count)
+		fleet.animate(model,0.016,{"yaw":1.0,"pitch":1.0,"roll":1.0,"boost":true},1.0,1.0)
+		for haze in heat_hazes:
+			assert(haze.visible,kind+" heat haze is enabled during boost")
+			assert(is_equal_approx(float(haze.get_instance_shader_parameter("effect_strength")),1.0),kind+" boost uses full heat-haze strength")
+			assert(haze.scale.x<=1.001 and haze.scale.z<=1.121,kind+" heat haze remains bounded around exhaust")
+		fleet.animate(model,0.0,{},0.0,0.65)
+		for haze in heat_hazes:
+			assert(haze.visible,kind+" heat haze is enabled at high throttle")
+			assert(is_equal_approx(float(haze.get_instance_shader_parameter("effect_strength")),0.5),kind+" heat haze strength follows throttle")
+		fleet.animate(model,0.0,{},0.0,0.30)
+		for haze in heat_hazes:
+			assert(not haze.visible,kind+" heat haze stays off below threshold")
+			assert(is_zero_approx(float(haze.get_instance_shader_parameter("effect_strength"))),kind+" below-threshold strength is zero")
 		fleet.animate(model,0.016,{"yaw":1.0,"pitch":1.0,"roll":1.0,"boost":true},1.0,1.0)
 		if kind in ["Kestrel","Wasp","Vector","Talon"]:
 			var body_colors: PackedColorArray = model.get_node("Body").mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
@@ -3060,6 +3151,10 @@ func _check():
 			var other = fleet.make(kind,1)
 			assert(other.get_node("Body").mesh==model.get_node("Body").mesh)
 			assert(not other.get_node("Gear").visible)
+			fleet.animate(model,0.0,{"boost":true},0.0,0.0)
+			assert(model.get_node("HeatHaze0").visible and not other.get_node("HeatHaze0").visible)
+			assert(is_equal_approx(float(model.get_node("HeatHaze0").get_instance_shader_parameter("effect_strength")),1.0))
+			assert(is_zero_approx(float(other.get_node("HeatHaze0").get_instance_shader_parameter("effect_strength"))))
 			other.free()
 		elif kind=="Manta":
 			assert(abs(model.get_node("Rotor").rotation.y)>0.1)
@@ -3118,6 +3213,45 @@ func _photo(fleet):
 uid://cmtgdf2aa71fe
 ````
 
+### Skybreak/game/art/heat_haze.gdshader
+
+````glsl
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
+
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear;
+instance uniform float effect_strength = 0.0;
+varying vec3 local_position;
+
+void vertex() {
+	local_position = VERTEX;
+}
+
+void fragment() {
+	float along = clamp(local_position.z / 1.38, 0.0, 1.0);
+	float radius = mix(0.48, 0.73, smoothstep(0.0, 0.26, along));
+	radius = mix(radius, 0.61, smoothstep(0.26, 0.68, along));
+	radius = mix(radius, 0.035, smoothstep(0.68, 1.0, along));
+	float radial = length(local_position.xy);
+	float radial_mask = 1.0 - smoothstep(radius * 0.62, radius, radial);
+	float axial_mask = smoothstep(0.0, 0.10, along) * (1.0 - smoothstep(0.80, 1.0, along));
+	float strength = clamp(effect_strength, 0.0, 1.0);
+	float mask = radial_mask * axial_mask * strength;
+	vec2 ripple = vec2(
+		sin(SCREEN_UV.y * 127.0 + TIME * 2.1),
+		cos(SCREEN_UV.x * 103.0 - TIME * 1.7)
+	) * 0.0040 * mask;
+	ALBEDO = texture(screen_texture, SCREEN_UV + ripple).rgb;
+	ALPHA = 0.54 * mask;
+}
+````
+
+### Skybreak/game/art/heat_haze.gdshader.uid
+
+````text
+uid://clgu2n58vwnhb
+````
+
 ### Skybreak/game/art/jet.gdshader
 
 ````glsl
@@ -3152,6 +3286,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 // Each mesh is batched into one draw. Vertex alpha picks the surface finish.
 uniform sampler2D alloy : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+instance uniform float damage_amount = 0.0;
 varying vec3 local_point;
 varying vec3 local_normal;
 
@@ -3219,6 +3354,20 @@ void fragment() {
 		vec3 bitan = cross(b,NORMAL)*du.y + cross(NORMAL,t)*dv.y;
 		float sc = inversesqrt(max(1e-15,max(dot(tangent,tangent),dot(bitan,bitan))));
 		NORMAL = normalize(NORMAL + ((detail.r - 0.5)*tangent + (detail.g - 0.5)*bitan) * sc * 0.42);
+	}
+	// Sparse soot and chipped paint grow as hull health falls.
+	// The effect stays on painted surfaces so metal fittings and exhausts keep their finish.
+	float damage = clamp(damage_amount, 0.0, 1.0);
+	if (damage > 0.0 && finish == 1.0) {
+		vec3 n = abs(local_normal);
+		vec2 plane = (n.y >= max(n.z, n.x)) ? local_point.xz : ((n.x >= n.z) ? local_point.yz : local_point.xy);
+		float patch = plate_noise(plane * vec2(0.72, 0.44) + vec2(17.3, 8.7));
+		float edge = 0.86 - damage * 0.33;
+		float scorch = smoothstep(edge - 0.065, edge + 0.065, patch) * smoothstep(0.10, 0.48, damage);
+		float chips = smoothstep(0.70, 0.84, plate_noise(plane * 11.0 + vec2(4.1, 13.7))) * scorch;
+		ALBEDO = mix(ALBEDO, mix(vec3(0.038, 0.032, 0.028), vec3(0.28, 0.30, 0.32), chips), scorch * 0.76);
+		ROUGHNESS = mix(ROUGHNESS, 0.82 - chips * 0.27, scorch);
+		METALLIC = mix(METALLIC, 0.16 + chips * 0.67, scorch);
 	}
 }
 ````
@@ -4955,6 +5104,7 @@ var uid = 0
 var cfg
 var reinforcements = false
 var wingman_order = "attack"
+const AIRFRAME_DAMAGE = preload("res://art/airframe_damage.gd")
 const TAGS = ["NOVA","ECHO","FROST","EMBER","ONYX","LIMA","NORTH","CIRRUS","JADE","VIOLET","FABLE","SABLE"]
 const DURABILITY = {"Atlas":205,"Manta":95,"Courier":335,"Spire":110,"Leviathan":925,"Wasp":65,"Talon":110,"Vector":85}
 
@@ -5035,6 +5185,7 @@ func tick(dt):
 			units.remove_at(i)
 			continue
 		if u.hp < u.prev_hp and u.role=="fighter": u.evade = 1.7
+		AIRFRAME_DAMAGE.apply(u.model,u.hp/maxf(1.0,u.max_hp))
 		u.prev_hp = u.hp
 		if u.team==0 and u.hp<u.max_hp*0.52 and not reinforcements and game.mission.id in [5,7] and not game.slice:
 			call = true
@@ -6962,7 +7113,9 @@ func _update_text() -> void:
 	ammo_text.text = "GUN  %03d     MSL  %02d     FLR  %02d" % [combat.ammo, combat.missiles, combat.flares]
 	var active_prompts = ["R TARGET", "F MISSILE", "C FLARE", "V VIEW", "F1 HELP"]
 	if game.panel != null and game.panel.has_method("binding_label") and game.panel.get("s") != null:
-		active_prompts = [game.panel.binding_label("key/lock") + " TARGET", game.panel.binding_label("key/missile") + " MISSILE", game.panel.binding_label("key/flare") + " FLARE", game.panel.binding_label("syskey/camera") + " VIEW", game.panel.binding_label("syskey/help") + " HELP"]
+		var binding_prefix := "pad" if _active_input_device() == "GAMEPAD" else "key"
+		var system_prefix := "syspad" if binding_prefix == "pad" else "syskey"
+		active_prompts = [game.panel.binding_label(binding_prefix + "/lock") + " TARGET", game.panel.binding_label(binding_prefix + "/missile") + " MISSILE", game.panel.binding_label(binding_prefix + "/flare") + " FLARE", game.panel.binding_label(system_prefix + "/camera") + " VIEW", game.panel.binding_label(system_prefix + "/help") + " HELP"]
 	prompt_text.text = "    ".join(active_prompts)
 	wingman_text.text = _wingman_prompt()
 	alert_text.text = "\n".join(_alerts())
@@ -6983,9 +7136,18 @@ func _tracking_status() -> String:
 	if source.status == "calibrating": return "CALIBRATING  /  %02d%%" % int(source.packet.cal * 100)
 	return "INPUT  /  " + source.status.to_upper().replace("_", " ")
 
+func _active_input_device() -> String:
+	if game.panel == null:
+		return "KEYBOARD"
+	var screens = game.panel.get("control_screens")
+	if screens != null:
+		return str(screens.get("input_device"))
+	return "KEYBOARD"
+
 func _wingman_prompt() -> String:
 	if not game.squad.has_wingmen(): return ""
-	return "WINGMAN  %s   /   %s ATTACK   ·   %s COVER" % [game.squad.wingman_order.to_upper(), game.panel.binding_label("syskey/wing_attack"), game.panel.binding_label("syskey/wing_cover")]
+	var system_prefix := "syspad" if _active_input_device() == "GAMEPAD" else "syskey"
+	return "WINGMAN  %s   /   %s ATTACK   ·   %s COVER" % [game.squad.wingman_order.to_upper(), game.panel.binding_label(system_prefix + "/wing_attack"), game.panel.binding_label(system_prefix + "/wing_cover")]
 
 func _alerts() -> Array[String]:
 	var alerts: Array[String] = []
@@ -10212,12 +10374,76 @@ binary_format/embed_pck=true
 binary_format/architecture="x86_64"
 application/modify_resources=true
 application/icon="res://icon.svg"
-application/file_version="1.2.0.0"
-application/product_version="1.2.0.0"
+application/file_version="1.2.1.0"
+application/product_version="1.2.1.0"
 application/product_name="Skybreak"
 application/file_description="Skybreak | Flight over Northstar"
 application/export_angle=2
 application/export_d3d12=2
+````
+
+### Skybreak/game/tests/airframe_damage_test.gd
+
+````gdscript
+extends SceneTree
+
+const Fleet = preload("res://art/fleet.gd")
+const Damage = preload("res://art/airframe_damage.gd")
+var checks = 0
+var failures = 0
+
+func _initialize(): run.call_deferred()
+
+func check(value: bool, label: String):
+	checks += 1
+	if not value:
+		failures += 1
+		printerr("FAIL ",label)
+
+func run():
+	var fleet = Fleet.new()
+	for kind in Fleet.TYPES + ["Unknown"]:
+		var damaged = fleet.make(kind,1)
+		var pristine = fleet.make(kind,1)
+		Damage.apply(pristine,1.0)
+		for health in [1.0,0.7,0.25,0.0,2.0,-1.0,1.0]:
+			Damage.apply(damaged,health)
+			var expected = 1.0-clampf(health,0.0,1.0)
+			check(is_equal_approx(damaged.get_meta("airframe_damage"),expected),kind+" damage clamps and resets")
+			for part in damaged.get_children():
+				if part.name.begins_with("Plume") or part.name.begins_with("HeatHaze"): continue
+				check(is_equal_approx(float(part.get_instance_shader_parameter("damage_amount")),expected),kind+" part receives its own damage state")
+				var peer = pristine.get_child(part.get_index()) as MeshInstance3D
+				check(is_zero_approx(float(peer.get_instance_shader_parameter("damage_amount"))),kind+" sibling remains pristine")
+				check(part.mesh==peer.mesh,kind+" damage retains shared meshes")
+				check(part.material_override==null,kind+" damage avoids material duplication")
+		pristine.free()
+		damaged.free()
+	var game = load("res://main.tscn").instantiate()
+	game.testing = true
+	game.settings.master = 0.0
+	root.add_child(game)
+	game.start(0)
+	game.flight.hp = 28.0
+	game._physics_process(1.0/60.0)
+	check(is_equal_approx(game.player.get_meta("airframe_damage"),0.72),"Production flight updates player damage")
+	var unit = game.squad.units[0]
+	unit.hp = unit.max_hp*0.4
+	game.squad.tick(1.0/60.0)
+	check(is_equal_approx(unit.model.get_meta("airframe_damage"),0.6),"Production squad updates unit damage")
+	game.start(0)
+	game._physics_process(1.0/60.0)
+	check(is_zero_approx(game.player.get_meta("airframe_damage")),"New sortie restores pristine player")
+	game.queue_free()
+	for i in 5: await process_frame
+	print("Airframe damage checks complete, checks = ",checks,", failures = ",failures)
+	quit(failures)
+````
+
+### Skybreak/game/tests/airframe_damage_test.gd.uid
+
+````text
+uid://ehhdi56k3r3g
 ````
 
 ### Skybreak/game/tests/benchmark.gd
@@ -10349,6 +10575,7 @@ uid://rclsrcjtinvn
 extends SceneTree
 
 const HUD_CONTROLS = preload("res://ui/hud_controls.gd")
+const CONTROL_SCREENS = preload("res://ui/control_screens.gd")
 
 class FakeFlight:
 	var speed := 190.0
@@ -10389,7 +10616,8 @@ class FakeSquad:
 	var units: Array = []
 	var target: Dictionary = {}
 	var wingman_order := "cover"
-	func has_wingmen() -> bool: return false
+	var wingmen := false
+	func has_wingmen() -> bool: return wingmen
 
 class FakeInput:
 	var status := "offline"
@@ -10404,7 +10632,17 @@ class FakeWorld:
 	func height_at(_x: float, _z: float) -> float: return 0.0
 
 class FakePanel:
-	func binding_label(action: String) -> String: return "F1" if action.ends_with("help") else "R"
+	var s := {}
+	var control_screens: Control
+	var labels := {
+		"key/lock": "Q", "key/missile": "M", "key/flare": "Z",
+		"syskey/camera": "V", "syskey/help": "F1",
+		"syskey/wing_attack": "F5", "syskey/wing_cover": "F6",
+		"pad/lock": "X", "pad/missile": "B", "pad/flare": "Y",
+		"syspad/camera": "BACK", "syspad/help": "START",
+		"syspad/wing_attack": "LS", "syspad/wing_cover": "RS"
+	}
+	func binding_label(action: String) -> String: return str(labels.get(action, "UNBOUND"))
 
 class FakeGame:
 	var state := "playing"
@@ -10447,10 +10685,29 @@ func _run() -> void:
 	viewport.size = Vector2i(1600, 900)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(viewport)
+	var control_screens := CONTROL_SCREENS.new()
+	viewport.add_child(control_screens)
+	fake_game.panel.control_screens = control_screens
 	hud = HUD_CONTROLS.new()
 	viewport.add_child(hud)
 	fake_game.hud = {"map_open": false, "board_open": false, "team_color": func(_team: int) -> Color: return Color.WHITE}
 	hud.setup(fake_game)
+	fake_game.squad.wingmen = true
+	control_screens._input(InputEventKey.new())
+	hud.refresh_state()
+	check(control_screens.input_device == "KEYBOARD", "Keyboard activity is recognized by the shared device tracker")
+	check(hud.prompt_text.text == "Q TARGET    M MISSILE    Z FLARE    V VIEW    F1 HELP", "Full HUD uses customized keyboard action bindings")
+	check(hud.wingman_text.text == "WINGMAN  COVER   /   F5 ATTACK   ·   F6 COVER", "Wingman prompt uses customized keyboard system bindings")
+	var pad_activity := InputEventJoypadButton.new()
+	pad_activity.pressed = true
+	control_screens._input(pad_activity)
+	hud.refresh_state()
+	check(control_screens.input_device == "GAMEPAD", "Gamepad activity is recognized by the shared device tracker")
+	check(hud.prompt_text.text == "X TARGET    B MISSILE    Y FLARE    BACK VIEW    START HELP", "Full HUD changes to customized gamepad action bindings")
+	check(hud.wingman_text.text == "WINGMAN  COVER   /   LS ATTACK   ·   RS COVER", "Wingman prompt changes to customized gamepad system bindings")
+	control_screens._input(InputEventKey.new())
+	hud.refresh_state()
+	check(hud.prompt_text.text == "Q TARGET    M MISSILE    Z FLARE    V VIEW    F1 HELP", "Full HUD returns to keyboard prompts after keyboard activity")
 	var sizes: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1600, 1000), Vector2i(2560, 1080), Vector2i(3840, 2160)]
 	for viewport_size in sizes:
 		viewport.size = viewport_size
@@ -11427,7 +11684,6 @@ $local = Join-Path $root '.tools'
 $game = Join-Path $root 'game'
 $output = Join-Path $root 'build'
 $editor = Join-Path $local 'godot.exe'
-$console = Join-Path $local 'godot_console.exe'
 $template = Join-Path $local 'templates/windows_release_x86_64.exe'
 $exe = Join-Path $output 'Skybreak.exe'
 New-Item -ItemType Directory -Path $local,$output -Force | Out-Null
@@ -11436,14 +11692,22 @@ function Test-SkybreakFile([string]$File, [string]$Expected) {
     if ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ne $Expected) { throw "Unexpected version of $File. Use Godot 4.8 stable Standard for Windows x64." }
 }
 Test-SkybreakFile $editor '8C7728414C31641C0CE9411DC0E00F2F06915890D7FBF94E63B6592379EE491C'
-Test-SkybreakFile $console 'ED6B4FF9746751385A42427BC2000307002A220D3672A9AED9C0FEA44669527E'
 Test-SkybreakFile $template '582330ED96D4981BC408E6DB5CF2C46033C5E46C43254F229A6AB1EE1711F9EB'
 function Invoke-SkybreakGodot([string]$Name, [string[]]$Options) {
     $log = Join-Path $local ($Name + '.log')
+    $err = Join-Path $local ($Name + '.err')
     Write-Host "Running $Name. Log at $log"
-    & $console --headless --path $game @Options *> $log
-    if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath $log -Pattern 'ERROR:|Parse Error|SCRIPT ERROR' -Quiet)) {
+    # The editor binary supports headless export on every supported Windows build.
+    # Prefer it here because some Windows hosts reject the console-subsystem copy
+    # with CreateProcess error 193 even though the editor binary runs normally.
+    Remove-Item -LiteralPath $log,$err -Force -ErrorAction SilentlyContinue
+    $arguments = @('--headless','--path','game') + $Options
+    $argument_string = ($arguments | ForEach-Object { if ($_ -match '[\s]') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    $process = Start-Process -FilePath $editor -ArgumentList $argument_string -WorkingDirectory $root -Wait -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
+    $combined = @((Get-Content -LiteralPath $log -ErrorAction SilentlyContinue),(Get-Content -LiteralPath $err -ErrorAction SilentlyContinue))
+    if ($process.ExitCode -ne 0 -or ($combined -match 'ERROR:|Parse Error|SCRIPT ERROR')) {
         Get-Content -LiteralPath $log -Tail 30
+        Get-Content -LiteralPath $err -Tail 30
         throw "Godot $Name failed. Review $log"
     }
 }
@@ -11451,9 +11715,16 @@ Invoke-SkybreakGodot 'import' @('--editor','--import')
 Invoke-SkybreakGodot 'export' @('--export-release','Windows Desktop',$exe)
 if (-not (Test-Path -LiteralPath $exe)) { throw 'Export did not create the executable.' }
 if ($Check) {
-    $result = Join-Path $env:APPDATA 'Godot/app_userdata/Skybreak/export-test.log'
-    $app = Start-Process -FilePath $exe -ArgumentList @('--log-file','user://export-test.log','--','--self-test') -Wait -WindowStyle Hidden -PassThru
-    if ($app.ExitCode -ne 0 -or -not (Select-String -LiteralPath $result -SimpleMatch 'Skybreak self-test PASS' -Quiet) -or (Select-String -LiteralPath $result -Pattern 'ERROR:' -Quiet)) { throw "Self-test failed. Review $result" }
+    $result = Join-Path $local 'export-self-test.log'
+    $errors = Join-Path $local 'export-self-test.err'
+    Remove-Item -LiteralPath $result,$errors -Force -ErrorAction SilentlyContinue
+    $app = Start-Process -FilePath $exe -ArgumentList '-- --self-test' -WorkingDirectory $root -Wait -WindowStyle Hidden -PassThru -RedirectStandardOutput $result -RedirectStandardError $errors
+    $combined = @((Get-Content -LiteralPath $result -ErrorAction SilentlyContinue),(Get-Content -LiteralPath $errors -ErrorAction SilentlyContinue))
+    if ($app.ExitCode -ne 0 -or -not ($combined -match 'Skybreak self-test PASS') -or ($combined -match 'ERROR:|SCRIPT ERROR|Parse Error')) {
+        Get-Content -LiteralPath $result -Tail 40 -ErrorAction SilentlyContinue
+        Get-Content -LiteralPath $errors -Tail 40 -ErrorAction SilentlyContinue
+        throw "Self-test failed. Review $result"
+    }
     Get-Content -LiteralPath $result -Tail 4
 }
 Write-Output "Ready at $exe"
@@ -11567,16 +11838,16 @@ RequestExecutionLevel user
 !define MUI_ICON "..\game\icon.ico"
 !define MUI_UNICON "..\game\icon.ico"
 !define PRODUCT_NAME "Skybreak"
-!define PRODUCT_VERSION "1.2.0"
+!define PRODUCT_VERSION "1.2.1"
 !define PRODUCT_KEY "Software\Skybreak"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Skybreak"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 OutFile "..\build\Skybreak-Setup.exe"
-VIProductVersion "1.2.0.0"
+VIProductVersion "1.2.1.0"
 VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey "FileVersion" "1.2.0.0"
+VIAddVersionKey "FileVersion" "1.2.1.0"
 VIAddVersionKey "FileDescription" "Skybreak Windows Installer"
 VIAddVersionKey "LegalCopyright" "Project originals all rights reserved. See LICENSE.txt."
 InstallDir "$LOCALAPPDATA\Programs\Skybreak"
@@ -11660,23 +11931,26 @@ param([switch]$Graphics)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root '.venv/Scripts/python.exe'
-$console = Join-Path $root '.tools/godot_console.exe'
+$editor = Join-Path $root '.tools/godot.exe'
 Push-Location -LiteralPath $root
 try {
     & $python -m unittest discover -s gesture -v
     if ($LASTEXITCODE -ne 0) { throw 'Gesture unit tests failed.' }
     function Invoke-FlightTest([string]$File, [switch]$Render) {
         $log = Join-Path $root ('.tools/test-' + [IO.Path]::GetFileNameWithoutExtension($File) + '.log')
-        $options = @('--headless')
-        if ($Render) { $options = @('--audio-driver','Dummy') }
-        & $console @options --path game --script ('res://' + $File) *> $log
-        if ($LASTEXITCODE -ne 0 -or (Select-String -LiteralPath $log -Pattern 'ERROR:|SCRIPT ERROR|Parse Error' -Quiet)) {
+        $err = $log + '.err'
+        $options = '--headless'
+        if ($Render) { $options = '--audio-driver Dummy' }
+        $process = Start-Process -FilePath $editor -ArgumentList "$options --path game --script res://$File" -WorkingDirectory $root -Wait -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
+        $combined = @((Get-Content -LiteralPath $log -ErrorAction SilentlyContinue),(Get-Content -LiteralPath $err -ErrorAction SilentlyContinue))
+        if ($process.ExitCode -ne 0 -or ($combined -match 'ERROR:|SCRIPT ERROR|Parse Error')) {
             Get-Content -LiteralPath $log -Tail 24
+            Get-Content -LiteralPath $err -Tail 24
             throw "Failed $File"
         }
         Write-Host $File (Get-Content -LiteralPath $log -Tail 1)
     }
-    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/wingman_command_test.gd','tests/graphics_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/campaign_test.gd','tests/mission_test.gd','tests/ui_control_test.gd','tests/hud_control_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
+    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/wingman_command_test.gd','tests/graphics_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/campaign_test.gd','tests/mission_test.gd','tests/ui_control_test.gd','tests/hud_control_test.gd','tests/airframe_damage_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
         Invoke-FlightTest $case
     }
     if ($Graphics) { Invoke-FlightTest 'tests/smoke.gd' -Render }

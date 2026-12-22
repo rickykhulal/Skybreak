@@ -12,6 +12,7 @@ func _check():
 		var model = fleet.make(kind,1)
 		var near_count = 0
 		var far_count = 0
+		var heat_hazes: Array = []
 		for child in model.get_children():
 			var triangles = child.mesh.surface_get_array_len(0)/3
 			if child.name=="Distant":
@@ -19,7 +20,28 @@ func _check():
 			else:
 				near_count += triangles
 			assert(child.mesh.get_aabb().size.is_finite())
+			if child.name.begins_with("HeatHaze"):
+				heat_hazes.append(child)
+		assert(heat_hazes.size()==model.get_meta("exhausts").size(),kind+" has one heat-haze envelope per exhaust")
+		for haze in heat_hazes:
+			assert(not haze.visible,kind+" heat haze is hidden at idle")
+			assert(is_zero_approx(float(haze.get_instance_shader_parameter("effect_strength"))),kind+" idle strength is zero")
+			assert(haze.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,kind+" heat haze does not cast shadows")
+			assert(haze.mesh.surface_get_material(0).shader==Fleet.HEAT_HAZE,kind+" heat haze uses its dedicated shader")
 		assert(far_count>0 and far_count<near_count)
+		fleet.animate(model,0.016,{"yaw":1.0,"pitch":1.0,"roll":1.0,"boost":true},1.0,1.0)
+		for haze in heat_hazes:
+			assert(haze.visible,kind+" heat haze is enabled during boost")
+			assert(is_equal_approx(float(haze.get_instance_shader_parameter("effect_strength")),1.0),kind+" boost uses full heat-haze strength")
+			assert(haze.scale.x<=1.001 and haze.scale.z<=1.121,kind+" heat haze remains bounded around exhaust")
+		fleet.animate(model,0.0,{},0.0,0.65)
+		for haze in heat_hazes:
+			assert(haze.visible,kind+" heat haze is enabled at high throttle")
+			assert(is_equal_approx(float(haze.get_instance_shader_parameter("effect_strength")),0.5),kind+" heat haze strength follows throttle")
+		fleet.animate(model,0.0,{},0.0,0.30)
+		for haze in heat_hazes:
+			assert(not haze.visible,kind+" heat haze stays off below threshold")
+			assert(is_zero_approx(float(haze.get_instance_shader_parameter("effect_strength"))),kind+" below-threshold strength is zero")
 		fleet.animate(model,0.016,{"yaw":1.0,"pitch":1.0,"roll":1.0,"boost":true},1.0,1.0)
 		if kind in ["Kestrel","Wasp","Vector","Talon"]:
 			var body_colors: PackedColorArray = model.get_node("Body").mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
@@ -36,6 +58,10 @@ func _check():
 			var other = fleet.make(kind,1)
 			assert(other.get_node("Body").mesh==model.get_node("Body").mesh)
 			assert(not other.get_node("Gear").visible)
+			fleet.animate(model,0.0,{"boost":true},0.0,0.0)
+			assert(model.get_node("HeatHaze0").visible and not other.get_node("HeatHaze0").visible)
+			assert(is_equal_approx(float(model.get_node("HeatHaze0").get_instance_shader_parameter("effect_strength")),1.0))
+			assert(is_zero_approx(float(other.get_node("HeatHaze0").get_instance_shader_parameter("effect_strength"))))
 			other.free()
 		elif kind=="Manta":
 			assert(abs(model.get_node("Rotor").rotation.y)>0.1)

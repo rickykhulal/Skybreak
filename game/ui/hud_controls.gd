@@ -406,7 +406,9 @@ func _update_text() -> void:
 	ammo_text.text = "GUN  %03d     MSL  %02d     FLR  %02d" % [combat.ammo, combat.missiles, combat.flares]
 	var active_prompts = ["R TARGET", "F MISSILE", "C FLARE", "V VIEW", "F1 HELP"]
 	if game.panel != null and game.panel.has_method("binding_label") and game.panel.get("s") != null:
-		active_prompts = [game.panel.binding_label("key/lock") + " TARGET", game.panel.binding_label("key/missile") + " MISSILE", game.panel.binding_label("key/flare") + " FLARE", game.panel.binding_label("syskey/camera") + " VIEW", game.panel.binding_label("syskey/help") + " HELP"]
+		var binding_prefix := "pad" if _active_input_device() == "GAMEPAD" else "key"
+		var system_prefix := "syspad" if binding_prefix == "pad" else "syskey"
+		active_prompts = [game.panel.binding_label(binding_prefix + "/lock") + " TARGET", game.panel.binding_label(binding_prefix + "/missile") + " MISSILE", game.panel.binding_label(binding_prefix + "/flare") + " FLARE", game.panel.binding_label(system_prefix + "/camera") + " VIEW", game.panel.binding_label(system_prefix + "/help") + " HELP"]
 	prompt_text.text = "    ".join(active_prompts)
 	wingman_text.text = _wingman_prompt()
 	alert_text.text = "\n".join(_alerts())
@@ -427,9 +429,18 @@ func _tracking_status() -> String:
 	if source.status == "calibrating": return "CALIBRATING  /  %02d%%" % int(source.packet.cal * 100)
 	return "INPUT  /  " + source.status.to_upper().replace("_", " ")
 
+func _active_input_device() -> String:
+	if game.panel == null:
+		return "KEYBOARD"
+	var screens = game.panel.get("control_screens")
+	if screens != null:
+		return str(screens.get("input_device"))
+	return "KEYBOARD"
+
 func _wingman_prompt() -> String:
 	if not game.squad.has_wingmen(): return ""
-	return "WINGMAN  %s   /   %s ATTACK   ·   %s COVER" % [game.squad.wingman_order.to_upper(), game.panel.binding_label("syskey/wing_attack"), game.panel.binding_label("syskey/wing_cover")]
+	var system_prefix := "syspad" if _active_input_device() == "GAMEPAD" else "syskey"
+	return "WINGMAN  %s   /   %s ATTACK   ·   %s COVER" % [game.squad.wingman_order.to_upper(), game.panel.binding_label(system_prefix + "/wing_attack"), game.panel.binding_label(system_prefix + "/wing_cover")]
 
 func _alerts() -> Array[String]:
 	var alerts: Array[String] = []

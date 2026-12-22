@@ -8,7 +8,8 @@ All art, sound, fonts, two source HDRs and the tracker model are included in the
 |---|---|---|---|
 | Kestrel, Wasp, Vector, Talon | [Fleet](../game/art/fleet.gd) | Project originals | game/art/fleet.gd builds four distinct meshes and animated parts at runtime |
 | Atlas, Courier, Manta, Leviathan, Spire and spare Scout | [Fleet](../game/art/fleet.gd) | Project originals | Same generator, cached close and distant versions. [Per-model table](Aircraft.md) |
-| Alloy, glass, liveries, normals and lights | [Skin](../game/art/skin.gdshader) and [exhaust](../game/art/jet.gdshader) | Project originals | game/art, generated normal map with mipmaps, rendered by Forward+ |
+| Alloy, glass, liveries, normals, lights, and health-driven scorch and chipped paint | [Skin](../game/art/skin.gdshader) and [damage driver](../game/art/airframe_damage.gd) | Project originals | game/art, generated normal map with mipmaps and per-aircraft damage uniforms, rendered by Forward+ |
+| Throttle-driven exhaust heat haze | [Heat-haze shader](../game/art/heat_haze.gdshader) and [fleet generator](../game/art/fleet.gd) | Project originals | game/art, bounded per-exhaust screen refraction, hidden at idle, rendered by Forward+ |
 | Tracers, debris, fire, smoke and trails | [Effects](../game/core/effects.gd) and [combat](../game/core/combat.gd) | Project originals | game/core, runtime meshes and reusable pools |
 | Kloppenheim 06 Pure Sky, Greg Zaal | [Poly Haven](https://polyhaven.com/a/kloppenheim_06_puresky) | [CC0](https://polyhaven.com/license) | game/world/kloppenheim_06_puresky.hdr, 2K linear panorama, lossless, mipmaps |
 | Kloofendal 48d Partly Cloudy Pure Sky, Greg Zaal | [Poly Haven](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | [CC0](https://polyhaven.com/license) | game/world/kloofendal_48d_partly_cloudy_puresky.hdr, 2K linear panorama, lossless, mipmaps |

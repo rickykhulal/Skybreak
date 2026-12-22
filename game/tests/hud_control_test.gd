@@ -1,6 +1,7 @@
 extends SceneTree
 
 const HUD_CONTROLS = preload("res://ui/hud_controls.gd")
+const CONTROL_SCREENS = preload("res://ui/control_screens.gd")
 
 class FakeFlight:
 	var speed := 190.0
@@ -41,7 +42,8 @@ class FakeSquad:
 	var units: Array = []
 	var target: Dictionary = {}
 	var wingman_order := "cover"
-	func has_wingmen() -> bool: return false
+	var wingmen := false
+	func has_wingmen() -> bool: return wingmen
 
 class FakeInput:
 	var status := "offline"
@@ -56,7 +58,17 @@ class FakeWorld:
 	func height_at(_x: float, _z: float) -> float: return 0.0
 
 class FakePanel:
-	func binding_label(action: String) -> String: return "F1" if action.ends_with("help") else "R"
+	var s := {}
+	var control_screens: Control
+	var labels := {
+		"key/lock": "Q", "key/missile": "M", "key/flare": "Z",
+		"syskey/camera": "V", "syskey/help": "F1",
+		"syskey/wing_attack": "F5", "syskey/wing_cover": "F6",
+		"pad/lock": "X", "pad/missile": "B", "pad/flare": "Y",
+		"syspad/camera": "BACK", "syspad/help": "START",
+		"syspad/wing_attack": "LS", "syspad/wing_cover": "RS"
+	}
+	func binding_label(action: String) -> String: return str(labels.get(action, "UNBOUND"))
 
 class FakeGame:
 	var state := "playing"
@@ -99,10 +111,29 @@ func _run() -> void:
 	viewport.size = Vector2i(1600, 900)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(viewport)
+	var control_screens := CONTROL_SCREENS.new()
+	viewport.add_child(control_screens)
+	fake_game.panel.control_screens = control_screens
 	hud = HUD_CONTROLS.new()
 	viewport.add_child(hud)
 	fake_game.hud = {"map_open": false, "board_open": false, "team_color": func(_team: int) -> Color: return Color.WHITE}
 	hud.setup(fake_game)
+	fake_game.squad.wingmen = true
+	control_screens._input(InputEventKey.new())
+	hud.refresh_state()
+	check(control_screens.input_device == "KEYBOARD", "Keyboard activity is recognized by the shared device tracker")
+	check(hud.prompt_text.text == "Q TARGET    M MISSILE    Z FLARE    V VIEW    F1 HELP", "Full HUD uses customized keyboard action bindings")
+	check(hud.wingman_text.text == "WINGMAN  COVER   /   F5 ATTACK   ·   F6 COVER", "Wingman prompt uses customized keyboard system bindings")
+	var pad_activity := InputEventJoypadButton.new()
+	pad_activity.pressed = true
+	control_screens._input(pad_activity)
+	hud.refresh_state()
+	check(control_screens.input_device == "GAMEPAD", "Gamepad activity is recognized by the shared device tracker")
+	check(hud.prompt_text.text == "X TARGET    B MISSILE    Y FLARE    BACK VIEW    START HELP", "Full HUD changes to customized gamepad action bindings")
+	check(hud.wingman_text.text == "WINGMAN  COVER   /   LS ATTACK   ·   RS COVER", "Wingman prompt changes to customized gamepad system bindings")
+	control_screens._input(InputEventKey.new())
+	hud.refresh_state()
+	check(hud.prompt_text.text == "Q TARGET    M MISSILE    Z FLARE    V VIEW    F1 HELP", "Full HUD returns to keyboard prompts after keyboard activity")
 	var sizes: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1600, 1000), Vector2i(2560, 1080), Vector2i(3840, 2160)]
 	for viewport_size in sizes:
 		viewport.size = viewport_size

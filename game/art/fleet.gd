@@ -4,6 +4,7 @@ extends RefCounted
 
 const SKIN = preload("res://art/skin.gdshader")
 const JET = preload("res://art/jet.gdshader")
+const HEAT_HAZE = preload("res://art/heat_haze.gdshader")
 const TYPES = ["Kestrel", "Wasp", "Vector", "Talon", "Atlas", "Manta", "Courier", "Spire", "Leviathan"]
 const METAL = Color(0.58,0.61,0.65,0.5)
 const STEEL = Color(0.27,0.30,0.34,0.5)
@@ -25,6 +26,8 @@ var trim: Color
 var accent: Color
 var skin: ShaderMaterial
 var jet: ShaderMaterial
+var heat_haze: ShaderMaterial
+var heat_haze_mesh: ArrayMesh
 var recipe: Dictionary
 var batch: Batch
 var simple = false
@@ -76,6 +79,9 @@ func _init():
 	skin.shader = SKIN
 	jet = ShaderMaterial.new()
 	jet.shader = JET
+	heat_haze = ShaderMaterial.new()
+	heat_haze.shader = HEAT_HAZE
+	heat_haze_mesh = _make_heat_haze_mesh()
 	# Tileable brushed alloy normal map with inset panel grooves and paired fasteners.
 	var tex = Image.create(256,256,false,Image.FORMAT_RGBA8)
 	var rng = RandomNumberGenerator.new()
@@ -120,7 +126,7 @@ func make(kind: String, team: int) -> Node3D:
 			node.visibility_range_end = data.range
 			if part.name!="Body":
 				moving.append([part.name,node])
-			if part.name.begins_with("Plume"):
+			if part.name.begins_with("Plume") or part.name.begins_with("HeatHaze"):
 				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	model.set_meta("moving",moving)
 	model.set_meta("cycle",0.0)
@@ -151,9 +157,47 @@ func animate(model: Node3D, dt: float, controls: Dictionary, gear: float, power:
 			"Plume":
 				node.visible = power>0.16 or powerup
 				node.scale.z = (6.7 if powerup else 0.13+pow(power,3.0)*3.0)*(1.0+0.055*sin(71.0*t))
+			_:
+				if item[0].begins_with("HeatHaze"):
+					var strength = clampf((power-0.30)/0.70,0.0,0.72)
+					if powerup:
+						strength = 1.0
+					node.visible = strength>0.0
+					node.set_instance_shader_parameter("effect_strength",strength)
+					var width = 0.88+0.12*strength
+					node.scale = Vector3(width,width,1.12*(0.72+0.28*strength))
 
 func _save(name: String):
-	recipe.parts.append({"name":name, "pos":batch.origin, "mesh":batch.mesh(jet if name=="Plume" else skin)})
+	var material = heat_haze if name.begins_with("HeatHaze") else (jet if name=="Plume" else skin)
+	recipe.parts.append({"name":name, "pos":batch.origin, "mesh":batch.mesh(material)})
+
+func _make_heat_haze_mesh() -> ArrayMesh:
+	# A normalized, low-segment envelope keeps the shader local to the exhaust.
+	var rings = [Vector2(0.0,0.48),Vector2(0.26,0.73),Vector2(0.68,0.61),Vector2(1.18,0.28),Vector2(1.38,0.035)]
+	var segments = 10
+	var vertices = PackedVector3Array()
+	var normals = PackedVector3Array()
+	for ring_index in rings.size()-1:
+		var a = rings[ring_index]
+		var b = rings[ring_index+1]
+		for segment in segments:
+			var angle_a = TAU*segment/segments
+			var angle_b = TAU*(segment+1)/segments
+			var p0 = Vector3(cos(angle_a)*a.y,sin(angle_a)*a.y,a.x)
+			var p1 = Vector3(cos(angle_b)*a.y,sin(angle_b)*a.y,a.x)
+			var p2 = Vector3(cos(angle_b)*b.y,sin(angle_b)*b.y,b.x)
+			var p3 = Vector3(cos(angle_a)*b.y,sin(angle_a)*b.y,b.x)
+			for point in [p0,p1,p2,p0,p2,p3]:
+				vertices.append(point)
+				normals.append(Vector3(point.x,point.y,0.12).normalized())
+	var arrays = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	mesh.surface_set_material(0,heat_haze)
+	return mesh
 
 func _build(kind,team):
 	paint = Color("eae8da") if team==1 else Color("8d9cab")
@@ -435,6 +479,7 @@ func _outlet(p: Vector3,r: float):
 	_loft([[-0.18,r*0.8,r*0.8,0.0],[0.22,r*0.66,r*0.66,0.0],[0.68,r*0.49,r*0.49,0.0],[1.0,0.006,0.006,0.0]],HOT,p,14)
 	_save("Plume")
 	batch = save
+	recipe.parts.append({"name":"HeatHaze"+str(recipe.exhausts.size()),"pos":p,"mesh":heat_haze_mesh})
 	recipe.exhausts.append(p)
 
 func _cockpit(length=1.0):

@@ -9,6 +9,7 @@ var uid = 0
 var cfg
 var reinforcements = false
 var wingman_order = "attack"
+const AIRFRAME_DAMAGE = preload("res://art/airframe_damage.gd")
 const TAGS = ["NOVA","ECHO","FROST","EMBER","ONYX","LIMA","NORTH","CIRRUS","JADE","VIOLET","FABLE","SABLE"]
 const DURABILITY = {"Atlas":205,"Manta":95,"Courier":335,"Spire":110,"Leviathan":925,"Wasp":65,"Talon":110,"Vector":85}
 
@@ -89,6 +90,7 @@ func tick(dt):
 			units.remove_at(i)
 			continue
 		if u.hp < u.prev_hp and u.role=="fighter": u.evade = 1.7
+		AIRFRAME_DAMAGE.apply(u.model,u.hp/maxf(1.0,u.max_hp))
 		u.prev_hp = u.hp
 		if u.team==0 and u.hp<u.max_hp*0.52 and not reinforcements and game.mission.id in [5,7] and not game.slice:
 			call = true

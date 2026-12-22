@@ -2,13 +2,13 @@
 
 **Made by GPT 6.3 Astra xhigh**
 
-**[Download Skybreak 1.2.0 for Windows (portable ZIP)](https://github.com/rickykhulal/flight-simu/releases/latest/download/Skybreak-Windows.zip)** · [Setup installer, release notes and checksums](https://github.com/rickykhulal/flight-simu/releases/latest)
+**[Download Skybreak 1.2.1 for Windows (portable ZIP)](https://github.com/rickykhulal/flight-simu/releases/latest/download/Skybreak-Windows.zip)** · [Setup installer, release notes and checksums](https://github.com/rickykhulal/flight-simu/releases/latest)
 
 Skybreak is the current working title. Public source and Windows downloads are available from the [Skybreak GitHub repository](https://github.com/rickykhulal/flight-simu). Project-created source code, game content, artwork and music are reserved under [LICENSE.txt](LICENSE.txt) and are not licensed for reuse. Third-party materials retain their separate terms in [Assets and licenses](docs/Assets.md).
 
 A single-player flight game for 64-bit Windows. Learn the controls in Flight School, explore the islands in Free Flight, fly six campaign sorties, or try for a personal best in Dogfight Arena. Keyboard controls work immediately. A gamepad and webcam are optional.
 
-[Windows release notes and measured results](docs/Tests.md) · [Assets and licenses](docs/Assets.md) · [Complete source listing](docs/Source.md)
+[1.2.1 release notes](docs/ReleaseNotes-1.2.1.md) · [Windows validation and measured results](docs/Tests.md) · [Assets and licenses](docs/Assets.md) · [Complete source listing](docs/Source.md)
 
 ![Skybreak running on Windows](docs/Skybreak.png)
 
@@ -105,7 +105,7 @@ Open `%APPDATA%/Godot/app_userdata/Skybreak` in Explorer for `pilot.json`, `sett
 
 ## Run and build from source
 
-The game uses **Godot 4.8 stable, Standard Windows x86-64**, GDScript, Forward+ and Vulkan. The standalone game runs without the editor or Python. For source commands, open PowerShell in the project root. The local editor is `.tools/godot.exe` and its console entry point is `.tools/godot_console.exe`. The development tools are already in the original workspace. The distribution ZIP omits those large tool binaries. To rebuild from a fresh extraction, follow these steps.
+The game uses **Godot 4.8 stable, Standard Windows x86-64**, GDScript, Forward+ and Vulkan. The standalone game runs without the editor or Python. For source commands, open PowerShell in the project root. The development editor is `.tools/godot.exe`. The distribution ZIP omits the editor and export templates. To rebuild from a fresh extraction, follow these steps.
 
 1. Download [Godot 4.8 Windows Standard](https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip) and the matching [4.8 export templates](https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz). Save both in the project root for these commands.
 2. Extract the matching Windows files in PowerShell. This step is only for a new source copy.
@@ -114,16 +114,15 @@ The game uses **Godot 4.8 stable, Standard Windows x86-64**, GDScript, Forward+ 
    New-Item -ItemType Directory -Path .tools -Force
    tar.exe -xf Godot_v4.8-stable_win64.exe.zip -C .tools
    Copy-Item .tools/Godot_v4.8-stable_win64.exe .tools/godot.exe
-   Copy-Item .tools/Godot_v4.8-stable_win64_console.exe .tools/godot_console.exe
    tar.exe -xf Godot_v4.8-stable_export_templates.tpz -C .tools templates/windows_release_x86_64.exe
    ```
 
-3. Run **powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Check** from the project root. The script checks SHA-256 for the editor, console and template, imports the project, exports the Windows release and runs a muted menu-to-flight check. It writes **build/Skybreak.exe**. No manual scene construction is needed. Omit **-Check** to skip the graphics run. The executable is unsigned.
+3. Run **powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Check** from the project root. The script checks SHA-256 for the editor and template, imports the project, exports the Windows release and runs a muted menu-to-flight check. It writes **build/Skybreak.exe**. No manual scene construction is needed. Omit **-Check** to skip the launch check. The executable is unsigned.
 
 Run the import after a clean checkout or regenerating assets. The second command launches the full game. To edit, import `game/project.godot` in Godot's project manager.
 
 ```powershell
-./.tools/godot_console.exe --headless --editor --path game --import
+./.tools/godot.exe --headless --editor --path game --import
 ./.tools/godot.exe --path game
 ```
 
@@ -139,7 +138,7 @@ Close each instance before the next launch. The [acceptance checklist](docs/04-M
 | M4 | `./.tools/godot.exe --path game` | Complete a lesson, launch a campaign flight, check hangar and audio, restart and confirm saved progress. |
 | M5 | `powershell -ExecutionPolicy Bypass -File tools/build.ps1` | Close the editor and launch `./build/Skybreak.exe`. Test first with the keyboard, then with the tracker. Compare graphics presets using F3. |
 
-For a local graphics benchmark, close the game and run `./.tools/godot_console.exe --path game --resolution 1280x720 --audio-driver Dummy --script res://tests/benchmark.gd`. Leave its window visible and keep the size fixed. It warms up for 180 frames and measures the next 300 frames per preset. Compare FPS and median and 95th-percentile frame times across repeated runs. The preset numbers are 0 for Low, 1 for Medium, 2 for High and 3 for Ultra.
+For a local graphics benchmark, close the game and run `./.tools/godot.exe --path game --resolution 1280x720 --audio-driver Dummy --script res://tests/benchmark.gd`. Leave its window visible and keep the size fixed. It warms up for 180 frames and measures the next 300 frames per preset. Compare FPS and median and 95th-percentile frame times across repeated runs. The preset numbers are 0 for Low, 1 for Medium, 2 for High and 3 for Ultra.
 
 ### Automated tests
 
@@ -147,21 +146,21 @@ Run tracker setup first and close any game and tracker instances. For the full s
 
 ```powershell
 ./.venv/Scripts/python.exe -m unittest discover -s gesture -v
-./.tools/godot_console.exe --headless --path game --script res://tests/flight_test.gd
-./.tools/godot_console.exe --headless --path game --script res://tests/input_test.gd
-./.tools/godot_console.exe --headless --path game --script res://tests/profile_test.gd
-./.tools/godot_console.exe --headless --path game --script res://tests/mission_test.gd
-./.tools/godot_console.exe --headless --path game --script res://art/fleet_test.gd
-./.tools/godot_console.exe --headless --path game --script res://audio/test_audio.gd
-./.tools/godot_console.exe --headless --path game --script res://art/check_combat.gd
-./.tools/godot_console.exe --headless --path game --script res://tests/smoke.gd
-./.tools/godot_console.exe --headless --path game --script res://tests/training.gd
+./.tools/godot.exe --headless --path game --script res://tests/flight_test.gd
+./.tools/godot.exe --headless --path game --script res://tests/input_test.gd
+./.tools/godot.exe --headless --path game --script res://tests/profile_test.gd
+./.tools/godot.exe --headless --path game --script res://tests/mission_test.gd
+./.tools/godot.exe --headless --path game --script res://art/fleet_test.gd
+./.tools/godot.exe --headless --path game --script res://audio/test_audio.gd
+./.tools/godot.exe --headless --path game --script res://art/check_combat.gd
+./.tools/godot.exe --headless --path game --script res://tests/smoke.gd
+./.tools/godot.exe --headless --path game --script res://tests/training.gd
 ```
 
 For the end-to-end loopback check, close other instances and prepare two terminals. Run the receiver in the first, then start the synthetic tracker in the second within five seconds.
 
 ```powershell
-./.tools/godot_console.exe --headless --path game --script res://tests/link_test.gd
+./.tools/godot.exe --headless --path game --script res://tests/link_test.gd
 ```
 
 ```powershell

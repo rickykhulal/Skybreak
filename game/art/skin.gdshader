@@ -3,6 +3,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 // Each mesh is batched into one draw. Vertex alpha picks the surface finish.
 uniform sampler2D alloy : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+instance uniform float damage_amount = 0.0;
 varying vec3 local_point;
 varying vec3 local_normal;
 
@@ -70,5 +71,19 @@ void fragment() {
 		vec3 bitan = cross(b,NORMAL)*du.y + cross(NORMAL,t)*dv.y;
 		float sc = inversesqrt(max(1e-15,max(dot(tangent,tangent),dot(bitan,bitan))));
 		NORMAL = normalize(NORMAL + ((detail.r - 0.5)*tangent + (detail.g - 0.5)*bitan) * sc * 0.42);
+	}
+	// Sparse soot and chipped paint grow as hull health falls.
+	// The effect stays on painted surfaces so metal fittings and exhausts keep their finish.
+	float damage = clamp(damage_amount, 0.0, 1.0);
+	if (damage > 0.0 && finish == 1.0) {
+		vec3 n = abs(local_normal);
+		vec2 plane = (n.y >= max(n.z, n.x)) ? local_point.xz : ((n.x >= n.z) ? local_point.yz : local_point.xy);
+		float patch = plate_noise(plane * vec2(0.72, 0.44) + vec2(17.3, 8.7));
+		float edge = 0.86 - damage * 0.33;
+		float scorch = smoothstep(edge - 0.065, edge + 0.065, patch) * smoothstep(0.10, 0.48, damage);
+		float chips = smoothstep(0.70, 0.84, plate_noise(plane * 11.0 + vec2(4.1, 13.7))) * scorch;
+		ALBEDO = mix(ALBEDO, mix(vec3(0.038, 0.032, 0.028), vec3(0.28, 0.30, 0.32), chips), scorch * 0.76);
+		ROUGHNESS = mix(ROUGHNESS, 0.82 - chips * 0.27, scorch);
+		METALLIC = mix(METALLIC, 0.16 + chips * 0.67, scorch);
 	}
 }

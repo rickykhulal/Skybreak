@@ -1,4 +1,4 @@
-Skybreak 1.2.0 third-party notices
+Skybreak 1.2.1 third-party notices
 
 Project attribution
 

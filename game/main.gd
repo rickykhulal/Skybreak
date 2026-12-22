@@ -13,6 +13,7 @@ var mission=preload("res://core/mission.gd").new()
 var pilot=preload("res://core/profile.gd").new()
 const SAVE_STORE = preload("res://core/save_store.gd")
 const SETTINGS_VERSION = 2
+const AIRFRAME_DAMAGE = preload("res://art/airframe_damage.gd")
 var sound=preload("res://core/sound.gd").new()
 var graphics=preload("res://core/graphics.gd").new()
 var hud=preload("res://ui/hud.gd").new()
@@ -404,6 +405,7 @@ func _physics_process(dt):
 	squad.tick(dt)
 	if mission.id==1 and controls.get("bomb",false): combat.drop()
 	combat.tick(dt)
+	AIRFRAME_DAMAGE.apply(player,flight.hp/100.0)
 	effects.tick(dt)
 	if flight.hp<=0 or flight.crashed:
 		death=1.35

@@ -1,6 +1,6 @@
 # Skybreak Windows validation
 
-Tested December 22, 2026 on one Windows x64 PC with an NVIDIA GeForce GTX 1650, Godot 4.8 stable Standard (6b1d9928d), Forward+ and Vulkan. The Python tracker used 64-bit CPython 3.13.1. Automated tracker tests loaded the local MediaPipe model on a dark frame. No live webcam or physical controller was used.
+Tested December 22, 2026 on one Windows x64 PC with an NVIDIA GeForce GTX 1650, Godot 4.8 stable Standard (6b1d9928d), Forward+ and Vulkan. The Python tracker used 64-bit CPython 3.13.1. Automated tracker tests loaded the local MediaPipe model on a dark frame. No live webcam or physical controller was used. This report covers the 1.2.1 source and export.
 
 [Menu screenshot](Skybreak.png) · [Flight screenshot](Flight.png) · [Tracker demonstration](TrackerDemo.png) · [Setup and controls](../README.md)
 
@@ -20,15 +20,17 @@ Tested December 22, 2026 on one Windows x64 PC with an NVIDIA GeForce GTX 1650, 
 | Audio | 16 resources and six loops passed synchronized lengths, cues, dynamic mix, pause and mute checks. |
 | Integrated smoke | 258 checks passed with 0 failures, including the migrated page flow, full/minimal/off HUD paths and binding capture/cancellation regressions. The full verifier completed cleanly after the native UI and HUD control migrations. |
 | Native UI controls | 425 assertions passed across the menu, campaign, briefing, settings, credits, help and binding pages at offscreen 1280 × 720, 1600 × 1000, 2560 × 1080 and 3840 × 2160 viewports. The test checks page flow, focus, visible action bounds, active device prompts, UI scale and locked missions. The verified hub-page teardown fix leaves no leaked Button, CanvasItem, ObjectDB, texture or font diagnostics. |
-| Native HUD controls | 120 assertions passed across full, minimal and off HUD modes at 1280 × 720, 1600 × 900, 1600 × 1000, 2560 × 1080 and 3840 × 2160 viewports. The test checks responsive bounds, objective visibility, map and mission-board overlays, and the native text/card layer. |
+| Native HUD controls | 127 assertions passed across full, minimal and off HUD modes at 1280 × 720, 1600 × 900, 1600 × 1000, 2560 × 1080 and 3840 × 2160 viewports. The test checks responsive bounds, objective visibility, map and mission-board overlays, native text/card layout, and device-aware keyboard/gamepad prompts. |
+| Aircraft damage and exhaust haze | 3,405 airframe-damage assertions passed across all 10 fleet variants, including clamping, reset, per-aircraft material isolation and production player/squad updates. Fleet checks passed for per-exhaust haze, idle threshold, throttle response, boost strength and bounded geometry. A rendered fleet photo was checked on the GTX 1650. Damage is scorch and chipped-paint shading, without structural deformation. |
+| First-visible effect timing | An isolated probe of existing combat effects on the GTX 1650 found no repeatable first-use-specific hitch, but frame-time outliers made the measurements noisy. The new exhaust haze was not separately timed on a cold shader cache. One early probe may have cleared Skybreak's per-user shader cache due to a disposable-profile path mistake. The OS and GPU-driver caches were not cleared. Later probes used a verified isolated app-data path. |
 | Flight School | 18 exercises completed using synthetic keyboard input and the production mouse-aim mapping. Centered and out-of-bounds cursor positions were checked. The rendered run simulated 258 measured frames, with 16.676 ms median and 49.428 ms p95 frame time. Physical cursor behavior still needs hands-on review. |
 | Rendered short soak | A 47-second run passed 22 checks with 0 failures, one isolated save probe, finite flight/camera transforms and stable object/memory readings. Memory peaked at 148.5 MiB and objects at 2,715. The previous camera-interpolation warning did not recur after camera updates moved to the physics loop. |
 | One-hour soak | A 3,600-second real-time flight and mission run passed 1,697 checks and 60 isolated save probes with 0 failures. Recorded memory samples were 141.8 MiB initially, 150.8 MiB peak and 150.1 MiB at completion. Object samples were 2,548 initially, 2,893 peak and 2,852 at completion. This soak preceded the final native HUD-control migration, which has separate responsive and UI tests. |
 | Tracker-to-game loopback | Each of two full-suite runs passed 364 synthetic UDP samples. Median accepted packet age ranged from 5 to 12 ms and p95 from 9 to 17 ms. Preview, bank motion, assist and recovery passed. |
-| Windows export and packaging | The checked Godot editor and release template imported and exported the project. Skybreak.exe opened the menu, entered Glass Harbor, ran flight, paused, resumed and exited successfully. The release self-test simulates 0.7 flight seconds. The portable ZIP contains 196 verified files and the per-user installer passed silent install, installed self-test and silent uninstall cleanup. |
+| Windows export and packaging | The checked Godot editor and release template imported and exported the project. Skybreak.exe opened the menu, entered Glass Harbor, ran flight, paused, resumed and exited successfully. The release self-test simulates 0.7 flight seconds. The regenerated portable ZIP contains 203 verified files. The per-user installer passed silent installation, installed self-test and silent uninstall cleanup. The checksums are in the release assets. |
 | Responsive UI capture | Native pages and Flight School were inspected at 1280 by 720 and 1600 by 1000. Requested 2560 by 1080 and 3840 by 2160 launches were constrained by the attached display to 1924 by 1055, where menu, campaign and full HUD remained readable. |
 
-The release export self-test completed about 0.9 simulated flight seconds in the latest run. These checks ran on this development PC. They do not demonstrate first-use behavior on a clean PC, live camera timing, real controller response or long-session stability.
+The release export self-test completed 0.7 simulated flight seconds in the latest run. These checks ran on this development PC. They do not demonstrate first-use behavior on a clean PC, live camera timing, real controller response or long-session stability.
 
 ## Frame-time sample
 
@@ -58,9 +60,9 @@ From the extracted project folder, close other game and tracker instances first.
     powershell -NoProfile -ExecutionPolicy Bypass -File tools/setup_tracker.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1 -Check
     powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1 -Graphics
-    ./.tools/godot_console.exe --path game --resolution 1920x1080 --audio-driver Dummy --script res://tests/benchmark.gd
+    ./.tools/godot.exe --path game --resolution 1920x1080 --audio-driver Dummy --script res://tests/benchmark.gd
     ./.tools/godot.exe --path game --audio-driver Dummy --script res://tests/visual.gd
-    ./.tools/godot_console.exe --path game --resolution 1280x720 --audio-driver Dummy --log-file user://soak.log --script res://tests/soak.gd
+    ./.tools/godot.exe --path game --resolution 1280x720 --audio-driver Dummy --log-file user://soak.log --script res://tests/soak.gd
 
 The benchmark and soak windows are visible. The benchmark warms for 180 frames and measures 300 frames per quality preset. The soak runs for one hour by default, logs memory/object samples every 10 seconds, exercises a scene restart every 45 seconds and checks an isolated save probe every minute. For a shorter validation run, append `-- --seconds=47`. Test logs are under .tools or in Godot user data as specified. Export captures and export-test.log go in %APPDATA%/Godot/app_userdata/Skybreak. See the milestone checklist in docs/04-Milestones.md for manual play checks.
 
