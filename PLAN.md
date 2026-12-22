@@ -4,7 +4,7 @@
 
 This plan improves the existing Godot 4.8 project. It keeps the Windows PC scope, the current UDP hand-control interface, and the current game project. No engine change or project restart is planned.
 
-The baseline was clean at commit 80d4e0a on main. Work has since progressed through the phase branches to `release/phase-5-stability`. The current release changes are being validated before the public update is pushed.
+The baseline was clean at commit 80d4e0a on main. Work has since progressed through the phase branches to `release/phase-5-stability`. Skybreak 1.2.0 is now published on the public repository.
 
 ### Baseline checks
 
@@ -26,9 +26,11 @@ The suite does not export the Windows game or test it on another PC. Existing pr
 
 ## Current release status
 
-The current work includes a more responsive flight model and input settings, a graphics and procedural-art pass, native menu and campaign controls, player-dependent campaign stages with checkpoint retries, a public-source rights notice, and Windows packaging. The menu, mission selection and interface captures have been reviewed. The project version is 1.2.0.
+The current work includes a more responsive flight model and input settings, procedural aircraft and scenery updates, native menu and campaign controls, player-dependent campaign stages with checkpoint retries, a native HUD-control layer, a public-source rights notice, and Windows packaging. The menu, mission selection and interface captures have been reviewed. The project version is 1.2.0.
 
-Automated test counts and tested hardware are recorded in [docs/Tests.md](docs/Tests.md). A fresh one-hour soak and the final package checks are still in progress. The current UI test passes its 425 assertions but logs Godot resource-leak diagnostics during process shutdown. The integrated verification script remains strict about these logs, so a clean full-suite result is not claimed while the report persists.
+Commit `f01990f` is published on `main` and `release/phase-5-stability`, with tag `v1.2.0`. The full integrated verifier passed on December 22, 2026. Native UI teardown passed 425 assertions without leak diagnostics, and the native HUD test passed 120 assertions. The one-hour flight/mission soak passed 1,697 checks and 60 isolated save probes. The Windows portable package and installer passed their local checks. Exact results and test conditions are recorded in [docs/Tests.md](docs/Tests.md).
+
+This is a public Windows test release. The original plan's clean second-PC, physical-controller, live-camera, exact 16:10/21:9/4K, weaker-PC performance and 5-to-10-player playtest gates remain open. Human campaign clear times are unmeasured. Phase 2 also called for heat haze and visible airframe damage, which are not implemented. These items are not inferred from automated or single-PC results.
 
 The user authorized publishing the source and Windows downloads to the public GitHub repository. Project-created code and creative work are all rights reserved, with third-party terms preserved. Skybreak remains a working title.
 
@@ -38,7 +40,7 @@ The user authorized publishing the source and Windows downloads to the public Gi
 - Keep current tests. Add regression coverage for changed behavior and preserve the gesture UDP contract. Never loosen a failing check to make a build pass.
 - At the end of each phase, run the relevant automated suite, export and launch a Windows build, capture the real game, inspect the capture, and fix visible faults before reporting the phase.
 - Report exact test and frame-rate results with machine, resolution, graphics preset and warm-up conditions. Label anything unmeasured.
-- Keep a list of human checks. A clean-PC install, real controller feel, one-hour play session and feedback from 5 to 10 players require real external play and cannot be inferred from simulation.
+- Keep a list of human checks. A clean-PC install, real controller feel, live webcam use and feedback from 5 to 10 players require additional hardware or human testing and cannot be inferred from simulation.
 - The user approved public source and Windows download updates to the requested GitHub repository, selected Skybreak as the working title, and chose all-rights-reserved terms for project originals.
 
 ## Phase 1 — Flight feel and controls
@@ -84,8 +86,10 @@ Project-created source and creative work use the selected all-rights-reserved te
 
 - Real gamepad responsiveness and remapping across devices.
 - Physical hand-tracker use under varied lighting, with the existing UDP contract intact.
-- Layout review on 16:10 and 21:9 displays and 4K.
-- One-hour soak and clean-PC install.
+- Physical layout review on 16:10 and 21:9 displays and 4K. Offscreen bounds tests cover these viewport sizes, but do not replace display review.
+- A clean-PC installation and first-launch check.
 - GTX 1650 High and weaker-PC Low performance measurements, with actual hardware details.
 - Five to ten human playtesters and resolution of serious issues.
+- Human campaign clear times, including whether each sortie fits the intended 5-to-10-minute duration.
+- The Phase 2 heat-haze and visible airframe-damage effects, followed by capture review.
 - Store and trademark clearance for Skybreak before storefront submission, plus the hardware and human release gates above.
