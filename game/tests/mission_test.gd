@@ -71,6 +71,41 @@ func clear_contacts():
 	for u in squad.units:
 		if u.team == 0: u.hp = 0
 
+func clear_relay_guards():
+	for u in squad.units:
+		if u.team == 0 and u != mission.focus: u.hp = 0
+
+func test_checkpoint_restore() -> void:
+	begin(0)
+	check(mission.restore_checkpoint(1), "escort checkpoint restores")
+	check(mission.stage == 1 and mission.protected.pos == mission.ESCORT_WAYPOINTS[0] and mission.protected.goal == mission.ESCORT_WAYPOINTS[1], "escort resumes at next deterministic leg")
+	check(mission.hostile_count() == mission.ESCORT_GROUPS[1].size(), "escort checkpoint rebuilds current hunter group")
+	begin(1)
+	check(mission.restore_checkpoint(1), "relay checkpoint restores")
+	check(mission.stage == 1 and mission.relay_index == 1 and Vector2(mission.focus.pos.x - flight.pos.x, mission.focus.pos.z - flight.pos.z).length() <= tuning.combat.drop_radius, "relay checkpoint rebuilds next site in its drop zone")
+	check(mission.focus.hp == mission.RELAY_HEALTH and mission.hostile_count() == mission.RELAY_GUARDS[1].size() + 1, "relay checkpoint rebuilds full site and defenders")
+	begin(2)
+	check(mission.restore_checkpoint(1), "intercept checkpoint restores")
+	check(mission.stage == 1 and mission.wave == 1 and mission.hostile_count() == mission.INTERCEPT_GROUPS[0].size(), "intercept checkpoint rebuilds first active group")
+	begin(3)
+	check(mission.restore_checkpoint(2), "defense second-wave checkpoint restores")
+	check(mission.wave == 2 and mission.stage == 2 and mission.hostile_count() == mission.DEFENSE_GROUPS[1].size(), "defense checkpoint has only second wave")
+	begin(4)
+	check(mission.restore_checkpoint(2), "course checkpoint restores")
+	check(mission.stage == 2 and mission.markers.size() == mission.COURSE_POINTS.size() - 2, "course checkpoint removes cleared gates")
+	check(flight.pos.distance_to(mission.markers[0]) > tuning.mission.course_radius, "course checkpoint starts before next gate")
+	begin(5)
+	check(mission.restore_checkpoint(1), "second escort screen checkpoint restores")
+	check(mission.stage == 1 and mission.wave == 2 and mission.hostile_count() == mission.BOSS_SCREEN_GROUPS[1].size(), "boss checkpoint rebuilds second screen")
+	begin(5)
+	check(mission.restore_checkpoint(2), "exposed carrier checkpoint restores")
+	check(mission.stage == 2 and mission.wave == 3 and mission.focus.hp == mission.focus.max_hp, "carrier checkpoint rebuilds exposed full-health phase")
+	begin(5)
+	check(mission.restore_checkpoint(3), "damaged carrier checkpoint restores")
+	check(mission.stage == 3 and mission.feedback_stage == 1 and is_equal_approx(mission.focus.hp / mission.focus.max_hp, 0.45), "carrier checkpoint rebuilds below-half phase")
+	begin(6)
+	check(not mission.restore_checkpoint(1), "non-campaign mode rejects checkpoint restore")
+
 func run():
 	tuning = JSON.parse_string(FileAccess.get_file_as_string("res://data/tuning.json"))
 	flight.cfg = tuning.flight
@@ -86,50 +121,68 @@ func run():
 	root.add_child(squad)
 	squad.setup(self)
 	mission.setup(self)
+	test_checkpoint_restore()
 	begin(0)
 	mission.protected.hp = 0
 	completed(false)
 	begin(0)
+	mission.stage = 2
+	mission.protected.goal = mission.ESCORT_WAYPOINTS[2]
 	mission.protected.pos = mission.protected.goal
+	clear_contacts()
 	mission.protected.hp = mission.protected.max_hp * 0.49
 	completed(false)
 	begin(0)
+	mission.stage = 2
+	mission.protected.goal = mission.ESCORT_WAYPOINTS[2]
 	mission.protected.pos = mission.protected.goal
+	clear_contacts()
 	mission.protected.hp = mission.protected.max_hp * 0.5
 	completed(true)
 	begin(0)
-	mission.time = mission.limit * 0.48
-	mission.tick(0.0)
-	check(mission.stage == 1 and radio_lines.size() == 2, "escort hunter callout")
-	mission.tick(0.0)
-	check(radio_lines.size() == 2, "escort callout is one-shot")
-	begin(0)
-	for frame in 3600:
-		squad.tick(1.0 / 60.0)
-		mission.tick(1.0 / 60.0)
-		if state == "result": break
+	mission.protected.pos = mission.protected.goal
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 1 and mission.hostile_count() == mission.ESCORT_GROUPS[1].size() and radio_lines.size() == 2, "escort advances after first waypoint group clears")
+	mission.protected.pos = mission.protected.goal
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 2 and mission.hostile_count() == mission.ESCORT_GROUPS[2].size(), "escort advances through second route leg")
+	mission.protected.pos = mission.protected.goal
+	clear_contacts()
 	completed(true)
 	begin(1)
-	mission.tick(181)
+	mission.tick(mission.limit + 1)
 	completed(false)
 	begin(1)
 	flight.pos = mission.focus.pos + Vector3.UP * 200
 	mission.tick(0.1)
-	check("Press H" in mission.objective and mission.stage == 1 and radio_lines.size() == 2, "zone prompt and radio callout")
+	check("Drop 2 more" in mission.objective and mission.stage == 0 and radio_lines.size() == 2, "zone prompt and radio callout")
 	mission.tick(0.1)
 	flight.pos = mission.focus.pos + Vector3.RIGHT * 1000
 	mission.tick(0.1)
 	flight.pos = mission.focus.pos + Vector3.UP * 200
 	mission.tick(0.1)
 	check(radio_lines.size() == 2, "drop-zone callout is one-shot")
-	mission.focus.hp = 0
-	completed(true)
+	mission.focus.hp -= 9999.0
+	mission.tick(0.1)
+	check(mission.relay_hits == 1 and mission.focus.hp > 0, "relay records first accurate payload hit")
+	mission.focus.hp -= 9999.0
+	clear_relay_guards()
+	mission.tick(0.1)
+	check(mission.relay_index == 1 and mission.stage == 1 and mission.hostile_count() > 0 and bombs >= 2, "relay transition requires payload pair and clears defenders")
 	begin(2)
 	check(mission.hostile_count() == 0 and mission.roster.size() == 3, "unidentified group")
 	mission.tick(4)
-	check(mission.hostile_count() == 3 and radio_lines.size() == 2, "identification and radio callout")
+	check(mission.hostile_count() == mission.INTERCEPT_GROUPS[0].size() and radio_lines.size() == 2, "identification and radio callout")
 	mission.tick(0.1)
 	check(radio_lines.size() == 2, "identification callout is one-shot")
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.wave == 2 and mission.hostile_count() == mission.INTERCEPT_GROUPS[1].size(), "intercept opens second group after first clears")
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.wave == 3 and mission.hostile_count() == mission.INTERCEPT_GROUPS[2].size(), "intercept opens final group after second clears")
 	clear_contacts()
 	completed(true)
 	begin(2)
@@ -144,39 +197,49 @@ func run():
 	mission.time = mission.limit
 	completed(false)
 	begin(3)
-	mission.protected.hp = mission.protected.max_hp * 0.5
-	mission.time = mission.limit
-	completed(true)
-	begin(3)
 	clear_contacts()
 	mission.tick(0.2)
-	check(mission.wave == 2 and mission.hostile_count() == 3 and radio_lines.size() == 2, "defense reinforcements and radio callout")
+	check(mission.wave == 2 and mission.stage == 2 and mission.hostile_count() == mission.DEFENSE_GROUPS[1].size() and radio_lines.size() == 2, "defense transitions only after first wave clears")
 	mission.tick(0.1)
 	check(radio_lines.size() == 2, "reinforcement callout is one-shot")
+	for next_wave in range(2, mission.DEFENSE_GROUPS.size()):
+		clear_contacts()
+		mission.tick(0.1)
+		check(mission.wave == next_wave + 1 and mission.hostile_count() == mission.DEFENSE_GROUPS[next_wave].size(), "defense phase %d spawns after previous wave clears" % (next_wave + 1))
 	clear_contacts()
 	completed(true)
 	begin(4)
 	mission.tick(mission.limit + 1)
 	completed(false)
 	begin(4)
-	for i in 6:
+	for i in mission.COURSE_POINTS.size():
 		flight.pos = mission.markers[0]
 		mission.tick(0.016)
 		check(mission.stage == i + 1, "gate %d" % i)
-		if i == 0: check(radio_lines.size() == 2, "course milestone radio callout")
+		if i == 5: check(radio_lines.size() == 2, "course leg radio callout")
 	completed(true)
 	begin(5)
 	mission.tick(mission.limit + 1)
 	completed(false)
 	begin(5)
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 1 and mission.hostile_count() == mission.BOSS_SCREEN_GROUPS[1].size(), "boss exposes second escort screen after first clears")
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 2 and mission.focus.kind == "Leviathan", "boss exposed after second escort screen")
 	mission.focus.hp = 0
 	completed(true)
 	begin(5)
+	clear_contacts()
+	mission.tick(0.1)
+	clear_contacts()
+	mission.tick(0.1)
 	mission.focus.hp = mission.focus.max_hp * 0.4
 	mission.tick(0.1)
-	check("below half strength" in mission.objective and radio_lines.size() == 2, "carrier damage feedback and radio callout")
+	check("below half strength" in mission.objective and mission.stage == 3 and radio_lines.size() == 4, "carrier damage feedback and radio callout")
 	mission.tick(0.1)
-	check(mission.feedback_stage == 1 and radio_lines.size() == 2, "carrier damage feedback is one-shot")
+	check(mission.feedback_stage == 1 and radio_lines.size() == 4, "carrier damage feedback is one-shot")
 	mission.focus.hp = 0
 	completed(true)
 	begin(6)

@@ -217,10 +217,19 @@ func fit_player():
 	add_child(player)
 	pilot.fit(flight)
 
-func start(id):
+func start(id, resume_campaign: bool = false):
 	if not testing and id in [0,1,2,3,4,5] and not pilot.campaign.is_unlocked(id):
 		notify("Campaign checkpoint locked")
 		return
+	var is_story_sortie = id in [0,1,2,3,4,5] and not testing
+	var saved_stage = 0
+	var resume_saved_sortie = false
+	if is_story_sortie and int(pilot.campaign.state.active_mission) == int(id):
+		var has_saved_progress = int(pilot.campaign.state.checkpoint_stage) > 0
+		var retrying_failed_sortie = state == "result" and mission.id == id and not mission.won
+		resume_saved_sortie = resume_campaign or retrying_failed_sortie or (has_saved_progress and state != "pause")
+		if resume_saved_sortie:
+			saved_stage = int(pilot.campaign.state.checkpoint_stage)
 	state="playing"
 	elapsed=0.
 	death=0.
@@ -237,8 +246,10 @@ func start(id):
 	fit_player()
 	world.set_slice(slice==1)
 	mission.begin(id)
-	if id in [0,1,2,3,4,5] and not testing:
-		pilot.campaign.begin_sortie(id)
+	if is_story_sortie:
+		if resume_saved_sortie:
+			mission.restore_checkpoint(saved_stage)
+		pilot.campaign.begin_sortie(id, resume_saved_sortie)
 		pilot.save()
 	var initial_up=(Basis(Vector3.UP,-flight.heading)*Basis(Vector3.RIGHT,flight.pitch)).y
 	camera_spring_pos=flight.pos+flight.basis.z*23.5+initial_up*6.8
@@ -250,6 +261,12 @@ func start(id):
 	hud.reset()
 	panel.show_page("")
 	print("Departure ",id," / ",pilot.data.selected)
+
+func retry_sortie() -> void:
+	if mission.id in [0,1,2,3,4,5] and not mission.won and int(pilot.campaign.state.active_mission) == mission.id:
+		start(mission.id, true)
+	else:
+		start(mission.id)
 
 func finish(won,reason):
 	if state!="playing" and not (state=="pause" and mission.id in [6,7]): return

@@ -111,6 +111,7 @@ func activate(key,direction=1):
 		"fly": launch_sortie()
 		"next": choice=game.mission.id+1; show_page("briefing",true)
 		"again": game.start(game.mission.id)
+		"retry": game.retry_sortie()
 		"resume": game.resume_game()
 		"home": game.home()
 		"end": game.finish(true,"Sortie ended by pilot")

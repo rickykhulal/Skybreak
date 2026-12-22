@@ -4,7 +4,7 @@
 
 This plan improves the existing Godot 4.8 project. It keeps the Windows PC scope, the current UDP hand-control interface, and the current game project. No engine change or project restart is planned.
 
-The working tree began clean at commit 80d4e0a on main. The first implementation branch, release/phase-1-flight-feel, is ready locally. No game files have been changed.
+The baseline was clean at commit 80d4e0a on main. Work has since progressed through the phase branches to `release/phase-5-stability`. The current release changes are being validated before the public update is pushed.
 
 ### Baseline checks
 
@@ -24,6 +24,14 @@ I ran powershell -NoProfile -ExecutionPolicy Bypass -File tools/verify.ps1. The 
 
 The suite does not export the Windows game or test it on another PC. Existing project documentation reports 93.5 FPS average at 1080p High on one GTX 1650. That is a previous measurement, not a fresh release benchmark.
 
+## Current release status
+
+The current work includes a more responsive flight model and input settings, a graphics and procedural-art pass, native menu and campaign controls, player-dependent campaign stages with checkpoint retries, a public-source rights notice, and Windows packaging. The menu, mission selection and interface captures have been reviewed. The project version is 1.2.0.
+
+Automated test counts and tested hardware are recorded in [docs/Tests.md](docs/Tests.md). A fresh one-hour soak and the final package checks are still in progress. The current UI test passes its 425 assertions but logs Godot resource-leak diagnostics during process shutdown. The integrated verification script remains strict about these logs, so a clean full-suite result is not claimed while the report persists.
+
+The user authorized publishing the source and Windows downloads to the public GitHub repository. Project-created code and creative work are all rights reserved, with third-party terms preserved. Skybreak remains a working title.
+
 ## How work will proceed
 
 - Complete one phase at a time on its own branch. Keep each phase launchable and playable. Make small commits that explain a single change.
@@ -31,7 +39,7 @@ The suite does not export the Windows game or test it on another PC. Existing pr
 - At the end of each phase, run the relevant automated suite, export and launch a Windows build, capture the real game, inspect the capture, and fix visible faults before reporting the phase.
 - Report exact test and frame-rate results with machine, resolution, graphics preset and warm-up conditions. Label anything unmeasured.
 - Keep a list of human checks. A clean-PC install, real controller feel, one-hour play session and feedback from 5 to 10 players require real external play and cannot be inferred from simulation.
-- Do not spend money, rename the game, or publish another release without the user's approval.
+- The user approved public source and Windows download updates to the requested GitHub repository, selected Skybreak as the working title, and chose all-rights-reserved terms for project originals.
 
 ## Phase 1 — Flight feel and controls
 
@@ -68,7 +76,7 @@ Build on existing Flight School and the six campaign missions. Teach keyboard, m
 
 Version save data, keep a recoverable backup, recover safely from missing or damaged settings and pilot files, and produce useful crash logs. Prewarm rendering paths where the test build demonstrates first-use hitches. Run a one-hour soak, verify portable ZIP and a clean Windows installer, and confirm the game works without Python or the Godot editor. Complete the icon, version, credits, asset notices and release disclosure. Prepare the store description, feature list, measured system requirements, actual-build screenshots, trailer shot list, itch.io preparation and Steam checklist.
 
-The project documents source and third-party notices, but it does not currently assign a licence to its original game source and creative work. Before a commercial release, present a clear source/game-asset licensing choice and wait for the user's decision. For the requested rename, research several names for store and trademark conflicts, show the findings, and wait for the user's choice before changing any name. Publishing the installer, release assets or store page also requires user approval.
+Project-created source and creative work use the selected all-rights-reserved terms, with third-party terms preserved. Skybreak remains a working title. Store and trademark clearance remains necessary before commercial storefront submission. The user has explicitly approved public source and downloadable Windows release assets for the requested repository. Storefront publication remains outside this authorization.
 
 **Done means** existing and new tests pass, the build exports and starts on a clean Windows PC, the one-hour soak completes without a crash or save loss, measured performance and limitations are stated accurately, package and notices are verified, and 5 to 10 human players have tested the game with serious issues addressed. Mark human or hardware gates incomplete until there is evidence.
 
@@ -80,4 +88,4 @@ The project documents source and third-party notices, but it does not currently 
 - One-hour soak and clean-PC install.
 - GTX 1650 High and weaker-PC Low performance measurements, with actual hardware details.
 - Five to ten human playtesters and resolution of serious issues.
-- User decisions on the original work's licence, final game name and external publication.
+- Store and trademark clearance for Skybreak before storefront submission, plus the hardware and human release gates above.

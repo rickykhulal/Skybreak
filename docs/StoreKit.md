@@ -1,6 +1,6 @@
 # Store kit draft
 
-This is an internal draft for the current build. The final title, original-work licence, system requirements and publication choice remain open. Do not submit these materials to a storefront until those items are resolved.
+This is an internal draft for Skybreak, the current working title. Project-created original work is all rights reserved under LICENSE.txt, while third-party material keeps its own terms. System requirements and storefront publication remain unresolved. Do not submit these materials to a storefront until the remaining release checks are complete.
 
 ## Short description
 
@@ -41,7 +41,7 @@ Use screenshots captured from the final exported build, with no composited effec
 5. A dogfight frame showing an enemy lock and a readable missile warning.
 6. The accessibility settings page with subtitles and HUD options.
 
-Current UI audit captures are in the Godot user-data folder at %APPDATA%/Godot/app_userdata/Skybreak. They are useful for review and should be recaptured at final storefront dimensions after the title and release build are settled.
+Current UI audit captures are in the Godot user-data folder at %APPDATA%/Godot/app_userdata/Skybreak. They are useful for review and should be recaptured at final storefront dimensions after the release build is settled.
 
 ## Trailer shot list
 
@@ -58,8 +58,8 @@ The project credits AI-assisted development using GPT 6.3 Astra xhigh. Before su
 
 ## itch.io preparation
 
-- Resolve the final title and check it for store and trademark conflicts.
-- Confirm the licence for original source and creative work, and retain all third-party notices.
+- Keep Skybreak as the working title and complete store and trademark clearance before storefront submission.
+- Retain the all-rights-reserved terms for project originals and all third-party notices.
 - Finish and verify the portable Windows ZIP on a clean PC.
 - Prepare the final icon, screenshots, trailer, feature list, measured requirements and AI disclosure.
 - Publish only after the user approves the page, pricing and release files.

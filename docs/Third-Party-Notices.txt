@@ -1,4 +1,4 @@
-Skybreak 1.1.0 third-party notices
+Skybreak 1.2.0 third-party notices
 
 Project attribution
 
@@ -22,6 +22,6 @@ Kloppenheim 06 Pure Sky and Kloofendal 48d Partly Cloudy Pure Sky are by Greg Za
 
 Project originals
 
-The aircraft, game code, procedural scenery, interface, effects, and audio were made for this project. They do not currently have a public reuse license. This notice does not provide reuse terms for those original works.
+The aircraft, game code, procedural scenery, interface, effects, and audio were made for this project. Rights in project-created materials are reserved under the accompanying LICENSE.txt. This notice does not grant permission to reuse those works. Third-party materials remain under their separate terms above.
 
 For the optional webcam tracker and its model notices, use the separate source distribution. The tracker is not part of this installer.

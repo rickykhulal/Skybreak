@@ -1506,10 +1506,19 @@ func fit_player():
 	add_child(player)
 	pilot.fit(flight)
 
-func start(id):
+func start(id, resume_campaign: bool = false):
 	if not testing and id in [0,1,2,3,4,5] and not pilot.campaign.is_unlocked(id):
 		notify("Campaign checkpoint locked")
 		return
+	var is_story_sortie = id in [0,1,2,3,4,5] and not testing
+	var saved_stage = 0
+	var resume_saved_sortie = false
+	if is_story_sortie and int(pilot.campaign.state.active_mission) == int(id):
+		var has_saved_progress = int(pilot.campaign.state.checkpoint_stage) > 0
+		var retrying_failed_sortie = state == "result" and mission.id == id and not mission.won
+		resume_saved_sortie = resume_campaign or retrying_failed_sortie or (has_saved_progress and state != "pause")
+		if resume_saved_sortie:
+			saved_stage = int(pilot.campaign.state.checkpoint_stage)
 	state="playing"
 	elapsed=0.
 	death=0.
@@ -1526,8 +1535,10 @@ func start(id):
 	fit_player()
 	world.set_slice(slice==1)
 	mission.begin(id)
-	if id in [0,1,2,3,4,5] and not testing:
-		pilot.campaign.begin_sortie(id)
+	if is_story_sortie:
+		if resume_saved_sortie:
+			mission.restore_checkpoint(saved_stage)
+		pilot.campaign.begin_sortie(id, resume_saved_sortie)
 		pilot.save()
 	var initial_up=(Basis(Vector3.UP,-flight.heading)*Basis(Vector3.RIGHT,flight.pitch)).y
 	camera_spring_pos=flight.pos+flight.basis.z*23.5+initial_up*6.8
@@ -1539,6 +1550,12 @@ func start(id):
 	hud.reset()
 	panel.show_page("")
 	print("Departure ",id," / ",pilot.data.selected)
+
+func retry_sortie() -> void:
+	if mission.id in [0,1,2,3,4,5] and not mission.won and int(pilot.campaign.state.active_mission) == mission.id:
+		start(mission.id, true)
+	else:
+		start(mission.id)
 
 func finish(won,reason):
 	if state!="playing" and not (state=="pause" and mission.id in [6,7]): return
@@ -1807,7 +1824,7 @@ config_version=5
 
 [application]
 config/name="Skybreak"
-config/version="1.1.0"
+config/version="1.2.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
@@ -2557,6 +2574,35 @@ func _loft(sections, base: Color, offset=Vector3.ZERO, count=20, exponent=1.0):
 			batch.tri(last[i],row[i],row[k],col,ln[i],ns[i],ns[k])
 			batch.tri(row[k],last[k],last[i],col,ns[k],ln[k],ln[i])
 
+# Add thin, circumferential access-panel breaks while retaining the lofted
+# fuselage contour. The simplified LOD keeps its original lower section count.
+func _panel_seams(sections: Array, stations: Array, half_width: float) -> Array:
+	if simple:
+		return sections
+	var result: Array = []
+	for i in sections.size():
+		var section = sections[i]
+		if not stations.has(float(section[0])) or i == 0 or i == sections.size()-1:
+			result.append(section)
+			continue
+		var previous = sections[i-1]
+		var following = sections[i+1]
+		var before_t = (float(section[0])-half_width-float(previous[0])) / maxf(0.0001,float(section[0])-float(previous[0]))
+		var after_t = (float(section[0])+half_width-float(section[0])) / maxf(0.0001,float(following[0])-float(section[0]))
+		var before = [float(section[0])-half_width,
+			lerpf(float(previous[1]),float(section[1]),before_t),
+			lerpf(float(previous[2]),float(section[2]),before_t),
+			lerpf(float(previous[3]),float(section[3]),before_t),SEAM]
+		var after = [float(section[0])+half_width,
+			lerpf(float(section[1]),float(following[1]),after_t),
+			lerpf(float(section[2]),float(following[2]),after_t),
+			lerpf(float(section[3]),float(following[3]),after_t)]
+		if section.size()>4:
+			after.append(section[4])
+		result.append(before)
+		result.append(after)
+	return result
+
 # A tapered barrel of arbitrary orientation, used for the wheel hubs and moving parts.
 func _tube(a: Vector3,b: Vector3,r: float,r2: float,col: Color,n=10):
 	var d = a.direction_to(b)
@@ -2778,6 +2824,9 @@ func _fighter(kind):
 		[-1.91,0.894,0.704,0.071],[-0.85,1.08,0.712,0.067],[0.76,1.196,0.675,0.054],
 		[2.2,1.24,0.595,0.03],[3.91,1.184,0.53,0.016],[5.21,0.97,0.452,-0.016],
 		[5.87,0.78,0.337,-0.026,trim],[6.25,0.511,0.23,-0.073,trim],[6.95,0.152,0.16,-0.1,STEEL]]
+	# Narrow dark breaks around service access zones add a readable panel scale
+	# to the otherwise broad fuselage while preserving its smooth lofted contour.
+	body = _panel_seams(body,[-4.46,-0.85,3.91],0.028)
 	for p in body:
 		p[0] *= length
 		p[1] *= width
@@ -2996,6 +3045,13 @@ func _check():
 			assert(child.mesh.get_aabb().size.is_finite())
 		assert(far_count>0 and far_count<near_count)
 		fleet.animate(model,0.016,{"yaw":1.0,"pitch":1.0,"roll":1.0,"boost":true},1.0,1.0)
+		if kind in ["Kestrel","Wasp","Vector","Talon"]:
+			var body_colors: PackedColorArray = model.get_node("Body").mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+			var panel_seam_vertices = 0
+			for color in body_colors:
+				if absf(color.r-Fleet.SEAM.r)<0.01 and absf(color.g-Fleet.SEAM.g)<0.01 and absf(color.b-Fleet.SEAM.b)<0.01:
+					panel_seam_vertices += 1
+			assert(panel_seam_vertices >= 500, kind+" full-detail fuselage has three access-panel seams")
 		if kind=="Kestrel":
 			assert(model.get_node("Left").rotation.x>0 and model.get_node("Right").rotation.x<0)
 			assert(abs(model.get_node("Rudder").rotation.y)>0.1)
@@ -5398,8 +5454,7 @@ func _footer() -> Control:
 	var tracker := _label(tracker_text, 13, tracker_color)
 	tracker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(tracker)
-	var hints := {"KEYBOARD": "ENTER SELECT   /   ESC BACK   /   F11 FULLSCREEN", "MOUSE": "CLICK SELECT   /   ESC BACK", "GAMEPAD": "A SELECT   /   B BACK   /   START PAUSE"}
-	prompt_label = _label(hints[input_device], 13, MUTED)
+	prompt_label = _label(_prompt_text(input_device), 13, MUTED)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(prompt_label)
 	return row
@@ -5413,8 +5468,39 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey:
 		input_device = "KEYBOARD"
 	if prior != input_device and is_instance_valid(prompt_label):
-		var hints := {"KEYBOARD": "ENTER SELECT   /   ESC BACK   /   F11 FULLSCREEN", "MOUSE": "CLICK SELECT   /   ESC BACK", "GAMEPAD": "A SELECT   /   B BACK   /   START PAUSE"}
-		prompt_label.text = hints[input_device]
+		prompt_label.text = _prompt_text(input_device)
+
+func _prompt_text(device: String) -> String:
+	if device == "MOUSE":
+		return "CLICK SELECT   /   ESC BACK"
+	if device == "GAMEPAD":
+		return "%s SELECT   /   %s BACK   /   %s PAUSE" % [
+			_input_action_label("ui_accept", device, "A"),
+			_input_action_label("ui_cancel", device, "B"),
+			_system_binding_label("system_pad", "pause", "START")]
+	return "%s SELECT   /   %s BACK   /   %s FULLSCREEN" % [
+		_input_action_label("ui_accept", device, "ENTER"),
+		_input_action_label("ui_cancel", device, "ESC"),
+		_system_binding_label("system_keys", "fullscreen", "F11")]
+
+func _input_action_label(action: String, device: String, fallback: String) -> String:
+	for event in InputMap.action_get_events(action):
+		if device == "KEYBOARD" and event is InputEventKey and event.keycode > 0:
+			return OS.get_keycode_string(event.keycode)
+		if device == "GAMEPAD" and event is InputEventJoypadButton:
+			return panel.pad_button_name(event.button_index)
+	return fallback
+
+func _system_binding_label(group: String, slot: String, fallback: String) -> String:
+	var bindings: Dictionary = game.settings.get("bindings", {})
+	var group_bindings: Dictionary = bindings.get(group, {})
+	if not group_bindings.has(slot):
+		return fallback
+	if group == "system_pad":
+		var button_id := int(group_bindings[slot])
+		return panel.pad_button_name(button_id) if button_id >= 0 else "Unbound"
+	var keycode := int(group_bindings[slot])
+	return OS.get_keycode_string(keycode) if keycode > 0 else "Unbound"
 
 func _home(body: Control) -> void:
 	var split := HBoxContainer.new()
@@ -5455,14 +5541,22 @@ func _home(body: Control) -> void:
 	hero_style.content_margin_bottom = 20.0
 	hero_panel.add_theme_stylebox_override("panel", hero_style)
 	var hero := VBoxContainer.new()
-	hero.alignment = BoxContainer.ALIGNMENT_END
+	hero.alignment = BoxContainer.ALIGNMENT_CENTER
 	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	hero.add_theme_constant_override("separation", 7)
 	hero_panel.add_child(hero)
 	split.add_child(hero_panel)
 	var eyebrow := _label("ACTIVE AIRCRAFT", 14, WHITE)
 	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hero.add_child(eyebrow)
+	var preview := AircraftPreview.new()
+	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview.custom_minimum_size = Vector2(280, 300)
+	preview.game = game
+	preview.kind = game.pilot.data.selected
+	hero.add_child(preview)
 	var airframe := _label(game.pilot.data.selected.to_upper(), 39, WHITE, true)
 	airframe.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hero.add_child(airframe)
@@ -5488,9 +5582,14 @@ func _campaign(body: Control) -> void:
 	area.add_child(list)
 	for i in 6:
 		var data = game.mission.DATA[i]
-		var state = "CLEARED" if i in game.pilot.data.cleared else data.kind
+		var cleared: bool = i in game.pilot.data.cleared
+		var unlocked: bool = cleared or game.pilot.campaign.is_unlocked(i)
+		var state = "CLEARED" if cleared else (data.kind if unlocked else "LOCKED")
 		var button := _button("0%d   %s   /   %s" % [i + 1, data.name, state], i == 0)
 		button.custom_minimum_size.y = 54
+		button.disabled = not unlocked
+		if not unlocked:
+			button.tooltip_text = "Complete the previous sortie to unlock this flight."
 		button.pressed.connect(_activate.bind("brief/" + str(i)))
 		list.add_child(button)
 	var map := MissionMap.new()
@@ -5793,9 +5892,10 @@ func _bindings(body: Control, device: String) -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	content.add_child(actions)
-	var reset := _button("RESTORE DEFAULTS", false)
-	reset.pressed.connect(_activate.bind("reset_system" if device == "system" else ("reset_gamepad" if device == "gamepad" else "reset_keyboard")))
-	if device != "hub": actions.add_child(reset)
+	if device != "hub":
+		var reset := _button("RESTORE DEFAULTS", false)
+		reset.pressed.connect(_activate.bind("reset_system" if device == "system" else ("reset_gamepad" if device == "gamepad" else "reset_keyboard")))
+		actions.add_child(reset)
 	var back := _button("BACK", true)
 	back.pressed.connect(_activate.bind("back"))
 	actions.add_child(back)
@@ -5845,7 +5945,7 @@ func _result(body: Control) -> void:
 		next.pressed.connect(_activate.bind("next"))
 		actions.add_child(next)
 	var retry := _button("FLY AGAIN", false)
-	retry.pressed.connect(_activate.bind("again"))
+	retry.pressed.connect(_activate.bind("retry"))
 	actions.add_child(retry)
 	var home := _button("MAIN MENU", false)
 	home.pressed.connect(_activate.bind("home"))
@@ -6230,6 +6330,8 @@ var viewport_center=Vector2(800,450)
 var colors=[RED,BLUE,GOLD]
 var occupied=[]
 var zoom=3800.
+const NativeHUD = preload("res://ui/hud_controls.gd")
+var native_hud: Control
 
 func setup(g):
 	super.setup(g)
@@ -6245,6 +6347,15 @@ func setup(g):
 			if h>85 and fmod(h,105)<10: col=col.lightened(.12)
 			img.set_pixel(x,z,col)
 	chart=ImageTexture.create_from_image(img)
+	native_hud=NativeHUD.new()
+	native_hud.name="NativeFlightHUD"
+	add_child(native_hud)
+	native_hud.setup(g)
+	native_hud.set_chart(chart)
+
+func refresh():
+	if native_hud != null: native_hud.refresh_state()
+	queue_redraw()
 
 func reset():
 	map_open=false
@@ -6270,44 +6381,13 @@ func handle(e):
 func _draw():
 	if game.state!="playing": return
 	var mode=int(game.settings.get("hud_mode",0))
-	if mode==2:
-		objective_cue()
-		offscreen_cues(true)
-		warnings()
-		missile_cue()
-		critical_status()
-		damage_status()
-		wingman_prompt()
-		radio_subtitle()
-		return
 	if game.camera_mode in [0,1]: horizon()
-	if mode==1:
-		objective_cue()
-		offscreen_cues(true)
-		minimal_instruments()
-		critical_status()
-		damage_status()
-	else:
+	if mode==0:
 		contacts()
-		compass()
-		instruments()
-		radar(Vector2(166,728),111.)
+		radar(Vector2(size.x*0.105,size.y*0.81),size.y*0.105)
 		tracking()
-	wingman_prompt()
-	warnings()
-	missile_cue()
-	if map_open: map_screen()
-	if board_open: board()
-	if debug and OS.is_debug_build(): telemetry()
-	if tuning_debug and OS.is_debug_build(): tuning_panel()
-	radio_subtitle()
-
-func wingman_prompt() -> void:
-	if not game.squad.has_wingmen(): return
-	var attack=game.panel.binding_label("syskey/wing_attack")+" / "+game.panel.binding_label("syspad/wing_attack")
-	var cover=game.panel.binding_label("syskey/wing_cover")+" / "+game.panel.binding_label("syspad/wing_cover")
-	box(420,119,760,34,SHADE)
-	micro(800,142,"WINGMAN  %s   /   %s ATTACK   ·   %s COVER"%[game.squad.wingman_order.to_upper(),attack,cover],WHITE,14,1)
+	else:
+		offscreen_cues(true)
 
 func offscreen_cues(essential_only:=false):
 	for unit in game.squad.units:
@@ -6327,20 +6407,6 @@ func team_color(team:int) -> Color:
 	]
 	return palettes[clampi(mode-1,0,palettes.size()-1)][index]
 
-func minimal_instruments() -> void:
-	box(42,754,212,104,Color(.015,.045,.072,.78))
-	box(1346,754,212,104,Color(.015,.045,.072,.78))
-	micro(60,779,"SPEED  /  KT",CYAN,14)
-	title(148,837,str(roundi(f.speed*1.94384)),39,WHITE,1)
-	micro(1364,779,"ALTITUDE  /  M",CYAN,14)
-	title(1470,837,str(roundi(f.pos.y)),39,WHITE,1)
-	var hull=clampf(f.hp/100.0,0.0,1.0)
-	micro(800,863,"HULL  %03d%%"%roundi(f.hp),RED if hull<.35 else WHITE,14,1)
-	bar(710,872,180,4,hull,RED if hull<.35 else CYAN)
-
-func team_label(team:int) -> String:
-	return ["HOSTILE","FRIENDLY","NEUTRAL"][clampi(team,0,2)]
-
 func team_marker(p:Vector2,team:int,col:Color,radius:=9.0) -> void:
 	if team==0:
 		var diamond_points=PackedVector2Array([p+Vector2.UP*radius,p+Vector2.RIGHT*radius,p+Vector2.DOWN*radius,p+Vector2.LEFT*radius,p+Vector2.UP*radius])
@@ -6356,22 +6422,6 @@ func team_marker(p:Vector2,team:int,col:Color,radius:=9.0) -> void:
 		draw_colored_polygon(triangle,col)
 		draw_polyline(PackedVector2Array([triangle[0],triangle[1],triangle[2],triangle[0]]),WHITE,1.5,true)
 
-func compass():
-	var head=fposmod(rad_to_deg(f.heading),360.)
-	var col=Color(.9,1.,.98,.86)
-	box(558,27,484,65,Color(.02,.055,.09,.46))
-	for i in range(-6,7):
-		var d=floori(head/5.)*5+i*5
-		var x=800+(d-head)*7.5
-		if absf(x-800)>232 or absf(x-800)<45: continue
-		var big=d%10==0
-		box(x,42,2,14 if big else 8,col)
-		if big: micro(x,79,{0:"N",90:"E",180:"S",270:"W"}.get(posmod(d,360),"%03d"%posmod(d,360)),WHITE,16,1)
-	box(758,36,84,46,SHADE)
-	edge(758,36,84,46,GOLD,1.5)
-	micro(800,68,"%03d°"%posmod(roundi(head),360),GOLD,23,1)
-	draw_colored_polygon([Vector2(792,84),Vector2(808,84),Vector2(800,93)],GOLD)
-
 func horizon():
 	var look=f.pos-f.basis.z*1200
 	var center=game.camera.unproject_position(look)
@@ -6381,7 +6431,7 @@ func horizon():
 	var screen_up=game.camera.global_basis.x.dot(tangent)
 	var screen_down=-game.camera.global_basis.y.dot(tangent)
 	var bank=atan2(screen_down,screen_up)
-	var scale_px=450./tan(deg_to_rad(game.camera.fov*.5))
+	var scale_px=size.y*.5/tan(deg_to_rad(game.camera.fov*.5))
 	for i in range(-85,86,5):
 		var d=f.pitch-deg_to_rad(i)
 		if absf(d)>.19: continue
@@ -6394,7 +6444,6 @@ func horizon():
 			line(left,right,Color(0,.057,.093,.6),4.)
 			line(left,right,col,1.65)
 			if i!=0: line(right,right+v.rotated(PI/2)*sign_x*signi(i)*9,col,1.5)
-			if sign_x==1: micro(right.x+10,right.y+5,str(i),col,14,0,true)
 	var t=GOLD if c.locked else WHITE
 	for h in [-1,1]:
 		line(center+Vector2(h*16,0),center+Vector2(h*41,0),t,2.6)
@@ -6411,68 +6460,19 @@ func horizon():
 			draw_arc(p,8,0,TAU,24,CYAN,2,true)
 			for v in [Vector2.UP,Vector2.LEFT,Vector2.RIGHT]: line(p+v*8,p+v*18,CYAN,2)
 
-func instruments():
-	box(37,32,444,104,SHADE)
-	box(37,32,4,104,GOLD)
-	micro(59,61,m.info().kind,GOLD,16)
-	micro(458,61,m.annotate(),WHITE,14,2)
-	para(59,95,m.objective,400,18)
-	box(1310,32,252,87,SHADE)
-	micro(1330,61,"SCORE",DIM,16)
-	micro(1541,62,"%06d"%c.score,WHITE,21,2)
-	micro(1330,98,"HULL   %03d"%ceili(f.hp),CYAN if f.hp>33 else RED,16)
-	bar(1444,88,95,8,f.hp/100.,CYAN if f.hp>33 else RED)
-	for i in 2:
-		var x=[262,1184][i]
-		var num=f.speed*1.94384 if i==0 else f.pos.y
-		box(x,390,154,104,SHADE)
-		box(x+151*(1-i),390,3,104,CYAN)
-		micro(x+77,416,"SPEED  KT" if i==0 else "ALT  M",CYAN,15,1)
-		title(x+77,478,str(roundi(num)),57,WHITE,1)
-		var dx=x+169 if i==0 else x-15
-		for j in range(-8,9):
-			var y=442+j*16+fmod(num,10)*1.6
-			var l=17 if (floori(num/10)-j)%5==0 else 8
-			line(Vector2(dx,y),Vector2(dx+l*(1-i*2),y),WHITE,2)
-		var sub="PWR  %d%%"%roundi(f.throttle*100) if i==0 else "AGL  %d"%roundi(f.pos.y-game.world.height_at(f.pos.x,f.pos.z))
-		micro(x+77,523,sub,WHITE,17,1,true)
-		bar(x,537,154,5,f.throttle if i==0 else f.fuel,GOLD if i==0 else CYAN)
-	micro(340,573,"%+.1f G"%f.g,WHITE,16,1,true)
-	micro(1261,573,"FUEL  %d%%"%roundi(f.fuel*100),WHITE,16,1,true)
-	box(1292,778,270,88,SHADE)
-	for i in 3:
-		var v=[c.ammo,c.missiles,c.flares][i]
-		var x=1338+88*i
-		micro(x,807,["GUN","MSL","FLR"][i],GOLD if int(game.input.use_missile)==i else DIM,16,1)
-		title(x,850,str(v),39,WHITE if v else RED,1)
-	if c.locked or game.squad.target:
-		var col=CYAN if c.locked else GOLD
-		box(685,728,230,47,SHADE)
-		micro(800,757,"LOCKED   /   F" if c.locked else "ACQUIRING   %d%%"%int(100*c.lock_progress),col,17,1)
-		bar(685,773,230,4,c.lock_progress,col)
-	if game.camera_mode!=1:
-		micro(800,857,"R   TARGET      F   MISSILE      C   FLARE      V   VIEW      F1   HELP",WHITE,15,1,true)
-	if f.gear or f.boost or f.grounded: micro(800,810,"ON RUNWAY" if f.grounded else ("GEAR DOWN" if f.gear else "BOOST"),GOLD,18,1,true)
-
-func objective_cue() -> void:
-	# Minimal and Off retain the current objective so the pilot can fly without
-	# carrying the full instrument stack.
-	box(42,32,444,92,SHADE)
-	box(42,32,4,92,GOLD)
-	micro(59,59,m.info().kind,GOLD,15)
-	para(59,91,m.objective,400,17)
-
 func project(pos,col,team:=-1):
 	var cam=game.camera
 	var local=cam.to_local(pos)
 	if local.z<-.1:
 		var p=cam.unproject_position(pos)
-		if Rect2(65,97,1470,703).has_point(p): return p
+		if Rect2(Vector2.ZERO,size).has_point(p): return p
 	var v=Vector2(local.x,-local.y)
 	if v.length_squared()<.01: v=Vector2.DOWN
 	if local.z>0: v.y+=.33*local.z
 	var d=v.normalized()
-	var tip=viewport_center+d*minf(744./maxf(.001,absf(d.x)),366./maxf(.001,absf(d.y)))
+	var center=size*.5
+	var half=size*.5-Vector2(22,22)
+	var tip=center+d*minf(half.x/maxf(.001,absf(d.x)),half.y/maxf(.001,absf(d.y)))
 	var b=tip-d*20
 	var a=d.orthogonal()*9
 	draw_colored_polygon([tip,b-a,b+d*6,b+a],col)
@@ -6480,117 +6480,53 @@ func project(pos,col,team:=-1):
 	return null
 
 func contacts():
-	occupied.assign([Rect2(220,305,226,278),Rect2(1153,305,226,278),Rect2(1280,762,286,125),Rect2(35,31,452,110),Rect2(1300,24,279,152),Rect2(38,598,256,277)])
 	for u in game.squad.units:
 		if u.hp<=0: continue
-		var clr=team_color(u.team)
-		var p=project(u.pos,clr,u.team)
+		var p=project(u.pos,team_color(u.team),u.team)
 		if p==null: continue
-		var dist=f.pos.distance_to(u.pos)
 		var selected=is_same(game.squad.target,u)
 		if selected:
-			var t=CYAN if c.locked else GOLD
-			edge(p.x-29,p.y-29,58,58,t,2.4)
-			draw_arc(p,37,-PI/2,TAU*c.lock_progress-PI/2,42,t,2.5,true)
+			var tint=CYAN if c.locked else GOLD
+			edge(p.x-25,p.y-25,50,50,tint,2.2)
+			draw_arc(p,31,-PI/2,TAU*c.lock_progress-PI/2,36,tint,2.2,true)
 			var lead=c.lead_point()
 			if not game.camera.is_position_behind(lead):
 				var q=game.camera.unproject_position(lead)
-				line(p,q,Color(t,.62),1.5)
-				draw_arc(q,8,0,TAU,24,t,2,true)
-		team_marker(p,u.team,clr,14.0 if selected else 10.0)
-		var at=p+Vector2(21,-66 if selected else -58)
-		at.x=clampf(at.x,32,1372)
-		var r=Rect2(at,Vector2(190,58))
-		var original=r.position
-		for k in 24:
-			var busy=false
-			for other in occupied:
-				if other.intersects(r): busy=true; break
-			if not busy: break
-			var shift=(1+int(k/2))*51
-			r.position.y=clampf(original.y+shift*(1 if k%2 else -1),100,737)
-			if k==9: r.position.x=clampf(p.x-206,32,1372)
-		occupied.append(r)
-		var a=r.position
-		line(p+Vector2(6,-6),a+Vector2(2,41),Color(clr,.78),1.3)
-		draw_rect(r,Color(.015,.041,.07,.79))
-		micro(a.x+8,a.y+19,team_label(u.team),clr,14)
-		micro(a.x+181,a.y+19,("%.1f KM"%(dist*.001)) if dist>=1000 else ("%d M"%dist),WHITE,14,2)
-		micro(a.x+8,a.y+39,u.name+"  /  "+u.kind.to_upper(),DIM,13)
-		bar(a.x+8,a.y+47,173,5,u.hp/u.max_hp,clr)
+				line(p,q,Color(tint,.62),1.5)
+				draw_arc(q,7,0,TAU,20,tint,2,true)
+		team_marker(p,u.team,team_color(u.team),12.0 if selected else 8.0)
 	if m.id==4:
 		for i in mini(3,m.markers.size()):
 			var pt=m.markers[i]
-			if game.camera.is_position_behind(pt):
-				if i==0: project(pt,GOLD)
-				continue
+			if game.camera.is_position_behind(pt): continue
 			var projected=game.camera.unproject_position(pt)
 			var radius=game.camera.unproject_position(pt+game.camera.basis.x*game.tuning.mission.course_radius).distance_to(projected)
-			if radius>1500: continue
-			var clr=GOLD if i==0 else Color(1.,.9,.65,.45)
-			draw_arc(projected,radius,0,TAU,80,clr,5 if i==0 else 2,true)
-			if i==0: micro(projected.x,projected.y-radius-12,"GATE %02d   %d M"%[m.stage+1,f.pos.distance_to(pt)],GOLD,17,1,true)
+			if radius<=1500: draw_arc(projected,radius,0,TAU,64,GOLD if i==0 else Color(1.,.9,.65,.45),4 if i==0 else 1.6,true)
 	elif m.markers and not game.slice:
 		var p=project(m.markers[0],GOLD)
-		if p!=null:
-			diamond(p,21,GOLD)
-			if m.id in [1,6]: micro(p.x,p.y+48,"RELAY" if m.id==1 else "RUNWAY",GOLD,16,1,true)
-
+		if p!=null: diamond(p,16,GOLD)
 func radar(center,r):
-	draw_circle(center,r+9,Color(.012,.042,.067,.79))
-	for j in [1.,.65,.33]: draw_arc(center,r*j,0,TAU,80,Color(.4,.78,.78,.58),1.3,true)
+	draw_circle(center,r+8,Color(.012,.042,.067,.72))
+	for j in [1.,.65,.33]: draw_arc(center,r*j,0,TAU,64,Color(.4,.78,.78,.46),1.2,true)
 	for i in 36:
 		var v=Vector2.UP.rotated(i*TAU/36.-f.heading)
-		line(center+v*r,center+v*(r-6),WHITE,1.)
-		if i%9==0: micro(center.x+v.x*(r-16),center.y+v.y*(r-16)+5,["N","E","S","W"][int(i/9)],GOLD,14,1)
-	for d in [-1,1]: line(center,center+Vector2.UP.rotated(.76*d)*r,LINE,1.5)
-	plane(center,12,0,WHITE)
+		line(center+v*r,center+v*(r-5),WHITE,.8)
+	for d in [-1,1]: line(center,center+Vector2.UP.rotated(.76*d)*r,LINE,1.2)
+	plane(center,10,0,WHITE)
 	for u in game.squad.units:
 		var v=Vector2(u.pos.x-f.pos.x,u.pos.z-f.pos.z).rotated(-f.heading)
 		var p=center+(v*r/zoom).limit_length(r-5)
-		team_marker(p,u.team,team_color(u.team),5.0)
-		if is_same(u,game.squad.target): diamond(p,10,GOLD)
+		team_marker(p,u.team,team_color(u.team),4.0)
+		if is_same(u,game.squad.target): diamond(p,8,GOLD)
 	if m.markers:
 		var v=Vector2(m.markers[0].x-f.pos.x,m.markers[0].z-f.pos.z).rotated(-f.heading)
-		diamond(center+(v*r/zoom).limit_length(r-4),8,GOLD)
-	micro(center.x,880,"RADAR   /   3.8 KM",WHITE,15,1,true)
-
+		diamond(center+(v*r/zoom).limit_length(r-4),7,GOLD)
 func tracking():
-	var r=game.input
-	var active=r.status=="tracking"
-	var text="KEYBOARD" if r.status in ["offline","disabled"] else r.status.to_upper().replace("_"," ")
-	if active: text=r.packet.gesture.to_upper()+"   %d%%"%roundi(r.packet.confidence*100)
-	if r.status=="calibrating": text="CALIBRATING  %02d%%"%int(r.packet.cal*100)
-	box(1310,127,252,42,SHADE)
-	draw_circle(Vector2(1329,148),4.5,CYAN if active else GOLD)
-	micro(1346,154,text,WHITE,16)
-	if has_video():
-		var rect=preview_rect()
-		draw_texture_rect(r.preview,rect,false)
-		draw_rect(rect,CYAN if active else GOLD,false,2.)
-		box(rect.position.x,rect.position.y,50,21,SHADE)
-		micro(rect.position.x+7,rect.position.y+16,"LIVE",CYAN,14)
-
-func warnings():
-	var alerts=[]
-	if c.incoming: alerts.append("MISSILE INCOMING    /    %s    /    C"%missile_direction())
-	if c.hurt>.14: alerts.append("AIRFRAME HIT    /    HULL %d%%"%roundi(f.hp))
-	if not f.grounded:
-		var a=f.pos+f.vel*1.75
-		if a.y<game.world.height_at(a.x,a.z)+55 and not f.gear: alerts.append("PULL UP")
-		if f.stall: alerts.append("STALL")
-	if f.fuel<.15: alerts.append("LOW FUEL")
-	if game.controls.get("assist",false): alerts.append("HAND LOST    /    LEVEL HOLD")
-	elif game.input.status=="lost": alerts.append("HAND LOST    /    MANUAL")
-	if game.input.status!="offline" and not game.input.packet.get("light",true): alerts.append("LOW LIGHT")
-	for i in mini(3,alerts.size()):
-		box(608,116+i*42,384,38,Color(.38,.04,.026,.86))
-		micro(800,142+i*42,alerts[i],WHITE,18,1)
-	if game.notice_time>0:
-		var w=maxf(260,BODY.get_string_size(game.notice,HORIZONTAL_ALIGNMENT_LEFT,-1,20).x+48)
-		box(800.-w*.5,228,w,41,SHADE)
-		label(800,255,game.notice,20,GOLD,BODY,1)
-
+	# The movable camera preview remains available in the full HUD mode.
+	if not has_video(): return
+	var rectangle=preview_rect()
+	draw_texture_rect(game.input.preview,rectangle,false)
+	draw_rect(rectangle,CYAN,false,2.)
 func missile_direction() -> String:
 	var local=game.camera.to_local(c.incoming_pos)
 	var parts=[]
@@ -6600,87 +6536,6 @@ func missile_direction() -> String:
 	if absf(local.y)/depth>.12: parts.append("HIGH" if local.y>0.0 else "LOW")
 	return " ".join(parts)
 
-func missile_cue() -> void:
-	if not c.incoming: return
-	var point=project(c.incoming_pos,RED)
-	if point==null: return
-	draw_arc(point,17.0,0.0,TAU,32,RED,2.8,true)
-	draw_arc(point,24.0,0.0,TAU,32,Color(RED,.58),1.2,true)
-	micro(point.x,point.y+35.0,"MISSILE",RED,14,1,true)
-
-func critical_status() -> void:
-	var target=game.squad.target
-	if target.is_empty() and not c.locked: return
-	var state="WEAPON LOCK" if c.locked else "TARGET SELECTED"
-	var target_name=str(target.get("name","CONTACT")) if not target.is_empty() else "CONTACT"
-	box(624,265,352,48,Color(.015,.045,.072,.9))
-	edge(624,265,352,48,CYAN if c.locked else GOLD,1.5)
-	micro(800,295,state+"    /    "+target_name,CYAN if c.locked else GOLD,17,1,true)
-	if c.locked: bar(642,303,316,3,1.0,CYAN)
-
-func damage_status() -> void:
-	if c.hurt<=.14 and f.hp>35.0: return
-	var critical=f.hp<=35.0
-	var text="HULL CRITICAL" if critical else "AIRFRAME DAMAGED"
-	box(624,325,352,42,Color(.18,.025,.02,.92))
-	edge(624,325,352,42,RED,1.5)
-	micro(800,352,text+"    /    %d%%"%roundi(f.hp),WHITE,16,1,true)
-
-func radio_subtitle() -> void:
-	if not bool(game.settings.get("subtitles",true)) or game.sound.subtitle_line.is_empty(): return
-	box(400,700,800,86,Color(.012,.035,.06,.88))
-	edge(400,700,800,86,Color(.47,.8,.79,.62),1.0)
-	micro(424,724,"RADIO  /  FLIGHT CONTROL",GOLD,13)
-	para(424,752,game.sound.subtitle_line,752,19,WHITE)
-
-func map_coords(pos): return Vector2(800,450)+Vector2(pos.x,pos.z).limit_length(9300)*365./9216.
-func map_screen():
-	box(0,0,1600,900,Color(.012,.043,.076,.91))
-	title(76,134,"SECTOR MAP",62)
-	micro(79,180,"NORTHSTAR    /    18.4 KM",GOLD,16)
-	var r=Rect2(435,85,730,730)
-	draw_texture_rect(chart,r,false)
-	draw_rect(r,LINE,false,2)
-	for i in 10:
-		var d=i*73
-		box(435+d,85,1,730,LINE)
-		box(435,85+d,730,1,LINE)
-	for v in [[Vector3.ZERO,"RUNWAY"],[Vector3(2200,0,-3500),"RELAY"],[Vector3(1150,0,-900),"HARBOR"]]:
-		var at=map_coords(v[0]); micro(at.x+10,at.y+6,v[1],DIM,13,0,true)
-	for point in m.markers: diamond(map_coords(point),10,GOLD)
-	for u in game.squad.units:
-		var at=map_coords(u.pos)
-		team_marker(at,u.team,team_color(u.team),6.0)
-	plane(map_coords(f.pos),16,f.heading,WHITE)
-	var legend_colors=[team_color(0),team_color(1),GOLD,WHITE]
-	for i in 4: micro(80,301+i*40,["HOSTILE","FRIENDLY","UNKNOWN / GOAL","YOUR AIRCRAFT"][i],legend_colors[i],16)
-	micro(80,797,"M   CLOSE MAP",WHITE,17)
-	if absf(f.pos.x)>9216 or absf(f.pos.z)>9216: micro(800,855,"BEYOND CHARTED AREA",GOLD,18,1)
-
-func board():
-	box(331,139,938,637,Color(.013,.045,.078,.97))
-	title(390,235,m.full_name().to_upper(),65)
-	micro(390,281,m.annotate(),GOLD,20)
-	para(390,325,m.objective,829,21)
-	var rows=[["HULL",f.hp],["ENGINE",100.*f.engine],["WINGS",100.*f.wing],["BOOST",100.*f.reserve]]
-	for i in rows.size():
-		var y=434+i*56
-		micro(390,y,rows[i][0],DIM,17)
-		bar(501,y-13,181,9,rows[i][1]/100.,CYAN)
-		micro(746,y,"%d%%"%rows[i][1],WHITE,16,2)
-	micro(852,435,"SCORE       %06d"%c.score,WHITE,20)
-	micro(852,492,"DOWNED      %06d"%c.kills,WHITE,20)
-	micro(852,548,"TIME     %02d:%02d"%[int(m.time/60),int(m.time)%60],WHITE,20)
-	micro(390,709,"TAB   CLOSE      /      M   MAP",DIM,17)
-
-func telemetry():
-	var r=game.input
-	var p=r.packet
-	var latency="--" if r.status in ["offline","disabled","port busy"] else "%.1f ms"%r.latency
-	box(38,158,436,203,SHADE)
-	var rows=["FPS  %d    /    3D  %d%%"%[Engine.get_frames_per_second(),game.settings.scale*100],"CAPTURE TO PHYSICS   "+latency,"TRACKER   "+r.status.to_upper(),"ROLL %+0.2f   PITCH %+0.2f   YAW %+0.2f"%[p.get("roll",0),p.get("pitch",0),p.get("yaw",0)],"THROTTLE %+.2f  /  SEQ %d"%[p.get("throttle",0),p.get("seq",0)],"AOA %.1f DEG  /  ENGINE %d%%"%[rad_to_deg(f.aoa),f.engine*100]]
-	for i in rows.size(): micro(54,187+i*29,rows[i],CYAN if i<2 else WHITE,16)
-
 func adjust_tuning(direction):
 	match tuning_cursor:
 		0: f.cfg.roll_rate=clampf(f.cfg.roll_rate+direction*.1,.8,3.5)
@@ -6688,26 +6543,566 @@ func adjust_tuning(direction):
 		2: f.cfg.yaw_rate=clampf(f.cfg.yaw_rate+direction*.02,.2,.8)
 		3: f.cfg.stall_speed=clampf(f.cfg.stall_speed+direction,48,80)
 		4: f.cfg.g_limits[f.level]=clampf(f.cfg.g_limits[f.level]+direction*.25,4,12)
-
-func tuning_panel():
-	var labels=["ROLL RATE","PITCH RATE","YAW RATE","STALL SPEED","%s G LIMIT"%[ ["ARCADE","NORMAL","REALISTIC"][f.level] ]]
-	var values=["%.2f rad/s"%f.cfg.roll_rate,"%.2f rad/s"%f.cfg.pitch_rate,"%.2f rad/s"%f.cfg.yaw_rate,"%.0f m/s"%f.cfg.stall_speed,"%.2f g"%f.cfg.g_limits[f.level]]
-	box(1117,149,445,290,Color(.012,.033,.052,.94))
-	edge(1117,149,445,290,GOLD,1.5)
-	micro(1140,179,"DEBUG TUNING  /  F4 CLOSE",GOLD,16)
-	for i in labels.size():
-		var y=220+i*39
-		var selected=i==tuning_cursor
-		if selected: box(1130,y-23,417,32,Color(.12,.22,.27,.9))
-		micro(1144,y,labels[i],WHITE if selected else DIM,15)
-		micro(1520,y,values[i],CYAN if selected else WHITE,15,2)
-	micro(1140,421,"UP / DOWN SELECT     LEFT / RIGHT ADJUST",DIM,12)
 ````
 
 ### Skybreak/game/ui/hud.gd.uid
 
 ````text
 uid://brhafilgwr6m6
+````
+
+### Skybreak/game/ui/hud_controls.gd
+
+````gdscript
+extends Control
+
+## Responsive native HUD panels. Canvas drawing remains responsible for flight geometry.
+var game
+var mode := 0
+var objective_title: Label
+var objective_text: Label
+var compass_text: Label
+var score_text: Label
+var hull_text: Label
+var hull_bar: ProgressBar
+var speed_text: Label
+var minimal_speed_text: Label
+var minimal_altitude_text: Label
+var minimal_power_text: Label
+var minimal_fuel_text: Label
+var off_objective_title: Label
+var off_objective_text: Label
+var altitude_text: Label
+var power_text: Label
+var fuel_text: Label
+var ammo_text: Label
+var radar_text: Label
+var prompt_text: Label
+var wingman_text: Label
+var alert_text: Label
+var notice_text: Label
+var radio_text: Label
+var full_group: Control
+var minimal_group: Control
+var vital_group: Control
+var contact_layer: Control
+var map_panel: PanelContainer
+var map_image: TextureRect
+var map_layer: Control
+var map_markers: Dictionary = {}
+var board_panel: PanelContainer
+var board_title: Label
+var board_objective: Label
+var board_status: Label
+var board_metrics: Label
+var contact_labels: Dictionary = {}
+var debug_panel: PanelContainer
+var debug_text: Label
+var tuning_panel: PanelContainer
+var tuning_text: Label
+
+const WHITE := Color("f9fbfe")
+const GOLD := Color("ffb338")
+const CYAN := Color("79eede")
+const MUTED := Color("b2c4d4")
+const RED := Color("ff6659")
+const DEEP := Color("071727")
+
+func setup(owner) -> void:
+	game = owner
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var shared_theme = load("res://ui/skybreak_theme.tres")
+	if shared_theme != null:
+		theme = shared_theme
+	_build()
+	refresh_state()
+
+func _build() -> void:
+	full_group = Control.new()
+	full_group.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	full_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(full_group)
+	_build_full_group()
+
+	minimal_group = Control.new()
+	minimal_group.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	minimal_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(minimal_group)
+	_build_minimal_group()
+
+	vital_group = Control.new()
+	vital_group.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vital_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(vital_group)
+	_build_vital_group()
+	_build_overlays()
+
+func _build_full_group() -> void:
+	var top := HBoxContainer.new()
+	top.anchor_left = 0.018
+	top.anchor_right = 0.982
+	top.anchor_top = 0.018
+	top.anchor_bottom = 0.018
+	top.offset_bottom = 118
+	top.add_theme_constant_override("separation", 12)
+	full_group.add_child(top)
+	var objective_card := _card(390, 0)
+	objective_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(objective_card)
+	var objective_box := _vbox(objective_card, 3)
+	objective_title = _text("OBJECTIVE", 15, GOLD)
+	objective_box.add_child(objective_title)
+	objective_text = _text("", 18, WHITE)
+	objective_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	objective_box.add_child(objective_text)
+
+	var compass_card := _card(206, 0)
+	compass_card.custom_minimum_size = Vector2(206, 0)
+	top.add_child(compass_card)
+	var compass_box := _vbox(compass_card, 2)
+	compass_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	compass_box.add_child(_text("HEADING", 13, MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	compass_text = _text("000°", 31, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	compass_box.add_child(compass_text)
+
+	var status_card := _card(278, 0)
+	status_card.custom_minimum_size = Vector2(250, 0)
+	top.add_child(status_card)
+	var status_box := _vbox(status_card, 6)
+	score_text = _text("SCORE  000000", 17, WHITE)
+	status_box.add_child(score_text)
+	hull_text = _text("HULL  100%", 16, CYAN)
+	status_box.add_child(hull_text)
+	hull_bar = ProgressBar.new()
+	hull_bar.custom_minimum_size.y = 9
+	hull_bar.show_percentage = false
+	status_box.add_child(hull_bar)
+
+	var sides := HBoxContainer.new()
+	sides.anchor_left = 0.018
+	sides.anchor_right = 0.982
+	sides.anchor_top = 0.5
+	sides.anchor_bottom = 0.5
+	sides.offset_top = -62
+	sides.offset_bottom = 62
+	sides.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	full_group.add_child(sides)
+	var left_card := _card(172, 0)
+	left_card.custom_minimum_size = Vector2(172, 0)
+	sides.add_child(left_card)
+	var left_box := _vbox(left_card, 5)
+	left_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	left_box.add_child(_text("SPEED  /  KT", 14, CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	speed_text = _text("000", 38, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	left_box.add_child(speed_text)
+	power_text = _text("PWR  100%", 14, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	left_box.add_child(power_text)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sides.add_child(spacer)
+	var right_card := _card(172, 0)
+	right_card.custom_minimum_size = Vector2(172, 0)
+	sides.add_child(right_card)
+	var right_box := _vbox(right_card, 5)
+	right_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	right_box.add_child(_text("ALTITUDE  /  M", 14, CYAN, HORIZONTAL_ALIGNMENT_CENTER))
+	altitude_text = _text("000", 38, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	right_box.add_child(altitude_text)
+	fuel_text = _text("FUEL  100%", 14, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	right_box.add_child(fuel_text)
+
+	var bottom := HBoxContainer.new()
+	bottom.anchor_left = 0.018
+	bottom.anchor_right = 0.982
+	bottom.anchor_top = 1.0
+	bottom.anchor_bottom = 1.0
+	bottom.offset_top = -62
+	bottom.offset_bottom = -12
+	bottom.add_theme_constant_override("separation", 12)
+	full_group.add_child(bottom)
+	var ammo_card := _card(300, 0)
+	bottom.add_child(ammo_card)
+	var ammo_box := _vbox(ammo_card, 1)
+	ammo_text = _text("GUN  000     MSL  00     FLR  00", 15, WHITE)
+	ammo_box.add_child(ammo_text)
+	var center_spacer := Control.new()
+	center_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(center_spacer)
+	var prompt_card := _card(460, 0)
+	prompt_card.custom_minimum_size = Vector2(460, 0)
+	bottom.add_child(prompt_card)
+	prompt_text = _text("R TARGET    F MISSILE    C FLARE    V VIEW    F1 HELP", 14, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	prompt_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prompt_card.add_child(prompt_text)
+
+func _build_minimal_group() -> void:
+	var row := HBoxContainer.new()
+	row.anchor_left = 0.018
+	row.anchor_right = 0.982
+	row.anchor_top = 1.0
+	row.anchor_bottom = 1.0
+	row.offset_top = -62
+	row.offset_bottom = -12
+	row.add_theme_constant_override("separation", 10)
+	minimal_group.add_child(row)
+	var left := _card(224, 0)
+	left.custom_minimum_size = Vector2(224, 0)
+	row.add_child(left)
+	var left_box := _vbox(left, 2)
+	left_box.add_child(_text("SPEED  /  KT", 13, CYAN))
+	var pair := HBoxContainer.new()
+	left_box.add_child(pair)
+	minimal_speed_text = _text("000", 26, WHITE)
+	pair.add_child(minimal_speed_text)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pair.add_child(fill)
+	minimal_altitude_text = _text("ALT  000 M", 17, WHITE)
+	pair.add_child(minimal_altitude_text)
+	var right := _card(224, 0)
+	right.custom_minimum_size = Vector2(224, 0)
+	var mid_spacer := Control.new()
+	mid_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(mid_spacer)
+	row.add_child(right)
+	var right_box := _vbox(right, 3)
+	minimal_power_text = _text("POWER  100%", 14, GOLD)
+	right_box.add_child(minimal_power_text)
+	minimal_fuel_text = _text("FUEL  100%", 14, WHITE)
+	right_box.add_child(minimal_fuel_text)
+	var radar_card := _card(190, 0)
+	radar_card.anchor_left = 0.015
+	radar_card.anchor_right = 0.015
+	radar_card.anchor_top = 0.92
+	radar_card.anchor_bottom = 0.92
+	full_group.add_child(radar_card)
+	radar_text = _text("RADAR  /  3.8 KM", 13, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	radar_card.add_child(radar_text)
+
+func _build_vital_group() -> void:
+	var stack := VBoxContainer.new()
+	stack.anchor_left = 0.08
+	stack.anchor_right = 0.92
+	stack.anchor_top = 0.10
+	stack.anchor_bottom = 0.10
+	stack.add_theme_constant_override("separation", 5)
+	vital_group.add_child(stack)
+	off_objective_title = _text("CURRENT OBJECTIVE", 15, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	stack.add_child(off_objective_title)
+	off_objective_text = _text("", 17, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	off_objective_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(off_objective_text)
+	alert_text = _text("", 16, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	alert_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(alert_text)
+	wingman_text = _text("", 14, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	stack.add_child(wingman_text)
+	notice_text = _text("", 17, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	stack.add_child(notice_text)
+	radio_text = _text("", 16, WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	radio_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(radio_text)
+
+func _build_overlays() -> void:
+	contact_layer = Control.new()
+	contact_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	contact_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	full_group.add_child(contact_layer)
+
+	map_panel = _card(0, 0)
+	map_panel.anchor_left = 0.11
+	map_panel.anchor_right = 0.89
+	map_panel.anchor_top = 0.10
+	map_panel.anchor_bottom = 0.90
+	map_panel.z_index = 20
+	map_panel.visible = false
+	add_child(map_panel)
+	var map_box := VBoxContainer.new()
+	map_box.add_theme_constant_override("separation", 8)
+	map_panel.add_child(map_box)
+	map_box.add_child(_text("SECTOR MAP", 25, WHITE))
+	map_image = TextureRect.new()
+	map_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	map_image.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_image.custom_minimum_size = Vector2(240, 180)
+	map_box.add_child(map_image)
+	map_layer = Control.new()
+	map_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	map_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	map_image.add_child(map_layer)
+	var legend := _text("NORTHSTAR  /  HOSTILES  /  WINGMEN  /  OBJECTIVES", 15, GOLD, HORIZONTAL_ALIGNMENT_CENTER)
+	map_box.add_child(legend)
+	map_box.add_child(_text("M  CLOSE MAP", 13, MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+
+	board_panel = _card(0, 0)
+	board_panel.anchor_left = 0.20
+	board_panel.anchor_right = 0.80
+	board_panel.anchor_top = 0.18
+	board_panel.anchor_bottom = 0.82
+	board_panel.z_index = 21
+	board_panel.visible = false
+	add_child(board_panel)
+	var board_box := VBoxContainer.new()
+	board_box.add_theme_constant_override("separation", 10)
+	board_panel.add_child(board_box)
+	board_title = _text("MISSION BOARD", 27, WHITE)
+	board_box.add_child(board_title)
+	board_objective = _text("", 18, GOLD)
+	board_objective.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	board_box.add_child(board_objective)
+	board_status = _text("", 16, CYAN)
+	board_box.add_child(board_status)
+	board_metrics = _text("", 16, WHITE)
+	board_box.add_child(board_metrics)
+	var close_hint := _text("TAB CLOSE   /   M MAP", 14, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	board_box.add_child(close_hint)
+
+	debug_panel = _card(390, 0)
+	debug_panel.anchor_left = 0.02
+	debug_panel.anchor_right = 0.02
+	debug_panel.anchor_top = 0.18
+	debug_panel.anchor_bottom = 0.18
+	debug_panel.visible = false
+	debug_panel.z_index = 30
+	add_child(debug_panel)
+	debug_text = _text("", 14, CYAN)
+	debug_text.autowrap_mode = TextServer.AUTOWRAP_OFF
+	debug_panel.add_child(debug_text)
+
+	tuning_panel = _card(410, 0)
+	tuning_panel.anchor_left = 0.70
+	tuning_panel.anchor_right = 0.70
+	tuning_panel.anchor_top = 0.18
+	tuning_panel.anchor_bottom = 0.18
+	tuning_panel.visible = false
+	tuning_panel.z_index = 31
+	add_child(tuning_panel)
+	tuning_text = _text("", 14, WHITE)
+	tuning_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tuning_panel.add_child(tuning_text)
+
+func _card(width: float, height: float) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.custom_minimum_size = Vector2(width, height)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.012, 0.037, 0.061, 0.86)
+	style.border_color = Color(0.40, 0.72, 0.78, 0.40)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", style)
+	return panel
+
+func _vbox(parent: Control, separation: int) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", separation)
+	parent.add_child(box)
+	return box
+
+func _text(value: String, size: int, color: Color, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.horizontal_alignment = align
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+func set_chart(texture: Texture2D) -> void:
+	if map_image != null:
+		map_image.texture = texture
+
+func refresh_state() -> void:
+	if game == null: return
+	visible = game.state == "playing"
+	mode = clampi(int(game.settings.get("hud_mode", 0)), 0, 2)
+	full_group.visible = mode == 0
+	minimal_group.visible = mode == 1
+	map_panel.visible = visible and game.hud.map_open
+	board_panel.visible = visible and game.hud.board_open
+	_update_text()
+	_update_contacts()
+	_update_map()
+	_update_board()
+	_update_debug_panels()
+
+func _update_text() -> void:
+	var flight = game.flight
+	var mission = game.mission
+	var combat = game.combat
+	objective_title.text = "%s  /  %s" % [mission.info().kind.to_upper(), mission.annotate()]
+	objective_text.text = mission.objective
+	off_objective_title.text = "%s  /  %s" % [mission.info().kind.to_upper(), mission.annotate()]
+	off_objective_text.text = mission.objective
+	compass_text.text = "%03d°" % posmod(roundi(rad_to_deg(flight.heading)), 360)
+	radar_text.text = "RADAR  /  3.8 KM"
+	score_text.text = "SCORE  %06d" % combat.score
+	var hull_color = RED if flight.hp <= 35 else CYAN
+	hull_text.text = "HULL  %03d%%" % roundi(flight.hp)
+	hull_text.add_theme_color_override("font_color", hull_color)
+	hull_bar.value = clampf(flight.hp, 0, 100)
+	speed_text.text = "%03d" % roundi(flight.speed * 1.94384)
+
+	minimal_speed_text.text = "%03d" % roundi(flight.speed * 1.94384)
+	altitude_text.text = "%03d" % roundi(flight.pos.y)
+
+	minimal_altitude_text.text = "ALT  %d M" % roundi(flight.pos.y)
+	power_text.text = "PWR  %d%%" % roundi(flight.throttle * 100)
+
+	minimal_power_text.text = "POWER  %d%%" % roundi(flight.throttle * 100)
+	fuel_text.text = "FUEL  %d%%" % roundi(flight.fuel * 100)
+
+	minimal_fuel_text.text = "FUEL  %d%%" % roundi(flight.fuel * 100)
+	ammo_text.text = "GUN  %03d     MSL  %02d     FLR  %02d" % [combat.ammo, combat.missiles, combat.flares]
+	var active_prompts = ["R TARGET", "F MISSILE", "C FLARE", "V VIEW", "F1 HELP"]
+	if game.panel != null and game.panel.has_method("binding_label") and game.panel.get("s") != null:
+		active_prompts = [game.panel.binding_label("key/lock") + " TARGET", game.panel.binding_label("key/missile") + " MISSILE", game.panel.binding_label("key/flare") + " FLARE", game.panel.binding_label("syskey/camera") + " VIEW", game.panel.binding_label("syskey/help") + " HELP"]
+	prompt_text.text = "    ".join(active_prompts)
+	wingman_text.text = _wingman_prompt()
+	alert_text.text = "\n".join(_alerts())
+	alert_text.visible = not alert_text.text.is_empty()
+	notice_text.text = game.notice if game.notice_time > 0 else ""
+	notice_text.visible = not notice_text.text.is_empty()
+	radio_text.text = "RADIO  /  FLIGHT CONTROL\n" + game.sound.subtitle_line if bool(game.settings.get("subtitles", true)) and not game.sound.subtitle_line.is_empty() else ""
+	radio_text.visible = not radio_text.text.is_empty()
+	wingman_text.visible = not wingman_text.text.is_empty() and mode != 2
+	var essentials := alert_text.visible or notice_text.visible or radio_text.visible or wingman_text.visible
+	off_objective_title.visible = mode == 2
+	off_objective_text.visible = mode == 2
+	vital_group.visible = essentials or mode == 2
+
+func _tracking_status() -> String:
+	var source = game.input
+	if source.status == "tracking": return "TRACKING  /  %s %d%%" % [source.packet.gesture.to_upper(), roundi(source.packet.confidence * 100)]
+	if source.status == "calibrating": return "CALIBRATING  /  %02d%%" % int(source.packet.cal * 100)
+	return "INPUT  /  " + source.status.to_upper().replace("_", " ")
+
+func _wingman_prompt() -> String:
+	if not game.squad.has_wingmen(): return ""
+	return "WINGMAN  %s   /   %s ATTACK   ·   %s COVER" % [game.squad.wingman_order.to_upper(), game.panel.binding_label("syskey/wing_attack"), game.panel.binding_label("syskey/wing_cover")]
+
+func _alerts() -> Array[String]:
+	var alerts: Array[String] = []
+	var flight = game.flight
+	var combat = game.combat
+	if combat.incoming: alerts.append("MISSILE INCOMING  /  %s  /  C FLARES" % game.hud.missile_direction())
+	if combat.hurt > 0.14: alerts.append("AIRFRAME HIT  /  HULL %d%%" % roundi(flight.hp))
+	if not flight.grounded:
+		var approach = flight.pos + flight.vel * 1.75
+		if approach.y < game.world.height_at(approach.x, approach.z) + 55 and not flight.gear: alerts.append("PULL UP")
+		if flight.stall: alerts.append("STALL")
+	if flight.fuel < 0.15: alerts.append("LOW FUEL")
+	if game.controls.get("assist", false): alerts.append("HAND LOST  /  LEVEL HOLD")
+	elif game.input.status == "lost": alerts.append("HAND LOST  /  MANUAL")
+	if game.input.status != "offline" and not game.input.packet.get("light", true): alerts.append("LOW LIGHT")
+	if combat.locked: alerts.append("WEAPON LOCK  /  " + str(game.squad.target.get("name", "CONTACT")))
+	return alerts.slice(0, 4)
+
+func _update_contacts() -> void:
+	if mode != 0 or not visible:
+		for node in contact_labels.values(): node.visible = false
+		return
+	var alive := {}
+	for unit in game.squad.units:
+		if float(unit.get("hp", 0.0)) <= 0: continue
+		var key = str(unit.get("id", unit.get("name", "contact")))
+		alive[key] = true
+		var label: Label = contact_labels.get(key)
+		if label == null:
+			label = _text("", 13, WHITE)
+			contact_layer.add_child(label)
+			contact_labels[key] = label
+		var unit_pos: Vector3 = unit.get("pos", Vector3.ZERO)
+		var distance = game.flight.pos.distance_to(unit_pos)
+		label.text = "%s  /  %s  /  %s" % [str(unit.get("name", "CONTACT")).to_upper(), str(unit.get("kind", "UNKNOWN")).to_upper(), ("%.1f KM" % (distance / 1000.0)) if distance >= 1000 else "%d M" % roundi(distance)]
+		label.add_theme_color_override("font_color", game.hud.team_color(int(unit.get("team", 0))))
+		var point = game.camera.unproject_position(unit_pos)
+		label.visible = not game.camera.is_position_behind(unit_pos) and Rect2(Vector2.ZERO, size).has_point(point)
+		if label.visible:
+			var width = label.get_combined_minimum_size().x
+			label.position = Vector2(clampf(point.x - width * 0.5, 8, maxf(8, size.x - width - 8)), clampf(point.y - 52, 8, maxf(8, size.y - 26)))
+	for key in contact_labels.keys():
+		if not alive.has(key):
+			contact_labels[key].queue_free()
+			contact_labels.erase(key)
+
+func _update_map() -> void:
+	if not map_panel.visible:
+		return
+	var entries: Array = []
+	entries.append(["PLAYER", game.flight.pos, WHITE])
+	for unit in game.squad.units:
+		if unit.hp > 0: entries.append([unit.name.to_upper(), unit.pos, game.hud.team_color(unit.team)])
+	for i in game.mission.markers.size():
+		entries.append(["GOAL %02d" % (i + 1), game.mission.markers[i], GOLD])
+	var alive := {}
+	for entry in entries:
+		var key: String = str(entry[0])
+		alive[key] = true
+		var label: Label = map_markers.get(key)
+		if label == null:
+			label = _text("", 11, WHITE)
+			map_layer.add_child(label)
+			map_markers[key] = label
+		label.text = "● " + key
+		label.add_theme_color_override("font_color", entry[2])
+		var world_position: Vector3 = entry[1]
+		var normalized := Vector2(0.5 + world_position.x / 18432.0, 0.5 + world_position.z / 18432.0).clamp(Vector2.ZERO, Vector2.ONE)
+		var label_size = label.get_combined_minimum_size()
+		label.position = Vector2(normalized.x * map_layer.size.x - label_size.x * 0.5, normalized.y * map_layer.size.y - label_size.y * 0.5)
+	for key in map_markers.keys():
+		if not alive.has(key):
+			map_markers[key].queue_free()
+			map_markers.erase(key)
+
+func _update_board() -> void:
+	var mission = game.mission
+	board_title.text = mission.full_name().to_upper() + "  /  MISSION BOARD"
+	board_objective.text = mission.objective
+	board_status.text = mission.annotate() + "   /   " + mission.result if not mission.result.is_empty() else mission.annotate()
+	var flight = game.flight
+	board_metrics.text = "HULL  %03d%%      ENGINE  %03d%%      WINGS  %03d%%      BOOST  %03d%%\nSCORE  %06d      DOWNED  %03d      TIME  %02d:%02d" % [roundi(flight.hp), roundi(flight.engine * 100), roundi(flight.wing * 100), roundi(flight.reserve * 100), game.combat.score, game.combat.kills, int(mission.time / 60), int(mission.time) % 60]
+
+func _update_debug_panels() -> void:
+	var hud_debug := bool(_hud_value("debug", false))
+	var tuning_debug := bool(_hud_value("tuning_debug", false))
+	debug_panel.visible = visible and OS.is_debug_build() and hud_debug
+	tuning_panel.visible = visible and OS.is_debug_build() and tuning_debug
+	if not debug_panel.visible and not tuning_panel.visible:
+		return
+	var source = game.input
+	var packet = source.packet
+	var latency := "--" if source.status in ["offline", "disabled", "port busy"] else "%.1f ms" % source.latency
+	debug_text.text = "FPS  %d    /    3D  %d%%\nCAPTURE TO PHYSICS   %s\nTRACKER   %s\nROLL %+0.2f   PITCH %+0.2f   YAW %+0.2f\nTHROTTLE %+.2f  /  SEQ %d\nAOA %.1f DEG  /  ENGINE %d%%" % [Engine.get_frames_per_second(), game.settings.scale * 100, latency, source.status.to_upper(), packet.get("roll", 0), packet.get("pitch", 0), packet.get("yaw", 0), packet.get("throttle", 0), packet.get("seq", 0), rad_to_deg(game.flight.aoa), game.flight.engine * 100]
+	if tuning_panel.visible:
+		var flight = game.flight
+		var labels := ["ROLL RATE", "PITCH RATE", "YAW RATE", "STALL SPEED", "%s G LIMIT" % [ ["ARCADE", "NORMAL", "REALISTIC"][flight.level] ]]
+		var values := ["%.2f rad/s" % flight.cfg.roll_rate, "%.2f rad/s" % flight.cfg.pitch_rate, "%.2f rad/s" % flight.cfg.yaw_rate, "%.0f m/s" % flight.cfg.stall_speed, "%.2f g" % flight.cfg.g_limits[flight.level]]
+		var rows: Array[String] = ["DEBUG TUNING  /  F4 CLOSE"]
+		for index in labels.size():
+			rows.append(("> " if index == int(_hud_value("tuning_cursor", 0)) else "  " ) + labels[index] + "    " + values[index])
+		rows.append("UP / DOWN SELECT     LEFT / RIGHT ADJUST")
+		tuning_text.text = "\n".join(rows)
+
+func _hud_value(key: String, fallback):
+	if game == null or game.hud == null:
+		return fallback
+	if game.hud is Dictionary:
+		return game.hud.get(key, fallback)
+	var value = game.hud.get(key)
+	return fallback if value == null else value
+````
+
+### Skybreak/game/ui/hud_controls.gd.uid
+
+````text
+uid://c4oxs8ov6w4ls
 ````
 
 ### Skybreak/game/ui/ink.gd
@@ -6896,6 +7291,7 @@ func activate(key,direction=1):
 		"fly": launch_sortie()
 		"next": choice=game.mission.id+1; show_page("briefing",true)
 		"again": game.start(game.mission.id)
+		"retry": game.retry_sortie()
 		"resume": game.resume_game()
 		"home": game.home()
 		"end": game.finish(true,"Sortie ended by pilot")
@@ -7327,24 +7723,24 @@ extends RefCounted
 ## Only live Vector3 coordinates cross from here into HUD and map rendering.
 
 const DATA = [
-	{"name":"Glass Harbor", "kind":"ESCORT", "time":46,
-	"brief":"Courier Lark carries the island crews home. Fly with Kite and protect Lark until the aircraft leaves the patrol sector.",
-	"objective":"Keep Lark above half strength until she reaches the beacon."},
-	{"name":"Ashen Gate", "kind":"BOMBING RUN", "time":180,
-	"brief":"A relay at the eastern outpost is blocking island traffic. Follow the gold marker and press H when the drop zone lights up.",
-	"objective":"Fly over the marked relay and press H to drop a payload."},
-	{"name":"First Light", "kind":"INTERCEPT", "time":105,
-	"brief":"Three unknown aircraft have entered the patrol corridor. Wait for identification, then clear the formation before the clock expires.",
-	"objective":"Track the three unknown contacts until they are identified."},
-	{"name":"Iron Veil", "kind":"BASE DEFENSE", "time":75,
-	"brief":"Two waves are closing on Northstar airfield. Keep the tower above half strength until relief arrives, or clear both waves early.",
-	"objective":"Keep tower above half strength or clear both waves early."},
-	{"name":"Low Current", "kind":"TERRAIN RUN", "time":118,
-	"brief":"Follow six gates over the runway and across the channel. Descend toward the first gate and keep the next marker in sight.",
-	"objective":"Fly through the six low-altitude gates in order."},
-	{"name":"Skyfall", "kind":"BOSS FIGHT", "time":215,
-	"brief":"The carrier Leviathan has entered island airspace. Your wingman Kite will engage its escorts. Bring the carrier down before it leaves.",
-	"objective":"Defeat Leviathan before it leaves the archipelago."},
+	{"name":"Glass Harbor", "kind":"ESCORT", "time":600,
+	"brief":"Escort Lark across three long legs. She waits at each waypoint until you clear the hunters threatening the route.",
+	"objective":"Protect Lark and clear each hunter group at the route markers."},
+	{"name":"Ashen Gate", "kind":"BOMBING RUN", "time":600,
+	"brief":"Disable four hardened relay sites across the islands. Each needs two accurate payload hits, and its defenders must be cleared before the next site opens.",
+	"objective":"Drop two payloads on each relay and clear its defenders."},
+	{"name":"First Light", "kind":"INTERCEPT", "time":600,
+	"brief":"Control identifies the first unknown group after its scan completes. Clear three hostile groups to reopen the corridor.",
+	"objective":"Identify and clear all three intercept groups."},
+	{"name":"Iron Veil", "kind":"BASE DEFENSE", "time":600,
+	"brief":"Four attack waves are closing on Northstar. Protect the tower and clear each wave before its attackers overwhelm the base.",
+	"objective":"Keep Northstar standing and clear all four waves."},
+	{"name":"Low Current", "kind":"TERRAIN RUN", "time":600,
+	"brief":"Fly three linked courses of six gates. Each leg crosses different terrain and changes altitude.",
+	"objective":"Stay low and clear all eighteen gates in order."},
+	{"name":"Skyfall", "kind":"BOSS FIGHT", "time":600,
+	"brief":"Break two escort screens to expose Leviathan, then finish the carrier after its armor begins to fail.",
+	"objective":"Clear both escort screens, then destroy Leviathan."},
 	{"name":"Blue Horizon", "kind":"FREE FLIGHT", "time":0,
 	"brief":"Explore the islands at your own pace. The runway is marked on your map. Try the cockpit view and practice landing.",
 	"objective":"Explore the islands. Return to the runway whenever you like."},
@@ -7356,13 +7752,54 @@ const DATA = [
 	"objective":"Keyboard: wait 3 seconds. Gamepad: release the stick."}
 ]
 const LESSON_COUNT = 18
-const GATE_X = [0, 85, 155, 30, -140, -70]
+const ESCORT_LEGS = 3
+const ESCORT_WAYPOINTS = [
+	Vector3(6900, 345, -4300), Vector3(-6900, 380, -4800), Vector3(135, 345, 840)
+]
+const RELAY_POSITIONS = [Vector2(2200, -3500), Vector2(-6500, -4000), Vector2(4000, 6500), Vector2(-7000, 3500)]
+const RELAY_HEALTH = 19500.0
+const COURSE_POINTS = [
+	Vector3(0, 215, -900), Vector3(1100, 245, -2500), Vector3(2300, 190, -4000),
+	Vector3(7600, 270, -100), Vector3(7400, 210, 3500), Vector3(5200, 255, 7000),
+	Vector3(800, 200, 7900), Vector3(-3200, 240, 7100), Vector3(-6800, 215, 4500),
+	Vector3(-7800, 280, 500), Vector3(-6900, 205, -3500), Vector3(-4200, 250, -7300),
+	Vector3(-500, 200, -7800), Vector3(3800, 240, -7300), Vector3(7200, 215, -6000),
+	Vector3(7800, 285, -2500), Vector3(7000, 210, 1800), Vector3(1500, 200, 7800)
+]
+const INTERCEPT_GROUPS = [
+	["Atlas", "Wasp", "Vector", "Talon"],
+	["Talon", "Wasp", "Vector", "Manta"],
+	["Atlas", "Talon", "Wasp", "Vector", "Manta"]
+]
+const INTERCEPT_ANCHORS = [Vector3(-4400, 360, -3600), Vector3(5000, 420, 3600), Vector3(-500, 340, 6500)]
+const ESCORT_GROUPS = [
+	["Wasp", "Vector", "Talon"],
+	["Atlas", "Wasp", "Vector", "Talon"],
+	["Manta", "Atlas", "Wasp", "Talon"]
+]
+const RELAY_GUARDS = [
+	["Wasp", "Talon"],
+	["Manta", "Wasp", "Talon"],
+	["Atlas", "Vector", "Wasp"],
+	["Manta", "Atlas", "Talon"]
+]
+const DEFENSE_GROUPS = [
+	["Atlas", "Talon", "Wasp"],
+	["Manta", "Talon", "Vector", "Wasp"],
+	["Atlas", "Manta", "Wasp", "Vector"],
+	["Manta", "Atlas", "Talon", "Vector", "Wasp"]
+]
+const BOSS_SCREEN_GROUPS = [
+	["Talon", "Wasp", "Vector"],
+	["Atlas", "Manta", "Talon", "Wasp"]
+]
+const BOSS_SCREEN_ANCHORS = [Vector3(-4200, 410, -3400), Vector3(5000, 470, 3600)]
 const RADIO_OPENERS = [
 	"Skybreak, Lark is moving. Keep her clear of the hunters.",
 	"Skybreak, mark the relay. Release payloads when the zone lights up.",
 	"Three unknown aircraft ahead. Hold fire until control confirms their identity.",
-	"Northstar is under attack. Keep the tower standing through both waves.",
-	"Course control, six gates ahead. Stay low and follow each marker.",
+	"Northstar is under attack. Keep the tower standing through all four waves.",
+	"Course control, eighteen gates across three legs. Stay low and follow each marker.",
 	"Leviathan is closing on the islands. Clear its escorts, then the carrier."
 ]
 var game
@@ -7385,6 +7822,12 @@ var previous = Vector3.ZERO
 var roster = []
 var cargo_departure = 0.0
 var feedback_stage = 0
+var relay_hits = 0
+var relay_last_hp = 0.0
+var escort_waypoint_index = 0
+var relay_index = 0
+var cargo_waiting = false
+var relay_zone_announced = false
 
 func setup(g):
 	game = g
@@ -7404,6 +7847,11 @@ func begin(which):
 	objective = DATA[id].objective
 	if id == 8: objective = lesson_text(0)
 	feedback_stage = 0
+	relay_hits = 0
+	relay_last_hp = 0.0
+	escort_waypoint_index = 0
+	relay_index = 0
+	cargo_waiting = false
 	protected = {}
 	focus = {}
 	markers.clear()
@@ -7411,10 +7859,10 @@ func begin(which):
 	elapsed_step = 0.0
 	arena_clock = -1.0
 	previous = game.flight.pos
-	var cfg = game.tuning.mission
 	limit = float(DATA[id].time)
+	var cfg = game.tuning.mission
 	if id in [0, 2, 3]:
-		limit = float(cfg[["escort_time", "", "intercept_time", "defense_time"][id]])
+		limit = maxf(limit, float(cfg[["escort_time", "", "intercept_time", "defense_time"][id]]))
 	if id in [0, 2, 3, 5]:
 		var wingman = game.squad.spawn("Kestrel", 1, previous + Vector3(-92, 18, 32))
 		wingman.name = "KITE"
@@ -7424,20 +7872,12 @@ func begin(which):
 			protected = game.squad.spawn("Courier", 1, Vector3(135, 345, 840))
 			protected.name = "LARK"
 			protected.role = "cargo"
-			protected.goal = protected.pos + Vector3.FORWARD * 115.0 * limit
+			protected.goal = ESCORT_WAYPOINTS[0]
 			cargo_departure = protected.pos.z
 			markers.assign([protected.pos, protected.goal])
-			_spawn("Wasp", Vector3(345, 395, -940), "hunter")
-			_spawn("Vector", Vector3(-590, 525, -1640), "hunter")
+			_spawn_escort_group(0)
 		1:
-			var y = game.world.height_at(2200, -3500)
-			focus = _spawn("Spire", Vector3(2200, y + 4, -3500))
-			focus.name = "RELAY"
-			focus.hp = 3200.0
-			focus.max_hp = focus.hp
-			markers.append(focus.pos)
-			_spawn("Wasp", Vector3(1660, 535, -2300))
-			_spawn("Manta", Vector3(2650, 390, -3140))
+			_start_relay(0)
 		2:
 			for i in 3:
 				var u = game.squad.spawn(["Atlas", "Wasp", "Vector"][i], 2, Vector3([0, -410, 485][i], 420 + 65*i, -2050 + 75*i))
@@ -7452,17 +7892,15 @@ func begin(which):
 			protected.role = "objective"
 			markers.append(protected.pos)
 			_defense_wave()
+			stage = 0
 		4:
-			for i in GATE_X.size(): markers.append(Vector3(GATE_X[i], 215, 0 - 630*i))
-			# Start the course on the approach. The pilot still needs to descend.
+			markers.assign(COURSE_POINTS)
+			# Start above the first leg. The pilot still needs to descend and follow all markers.
 			game.flight.pos.y = 317.0
 			previous = game.flight.pos
 		5:
-			focus = _spawn("Leviathan", Vector3(100, 530, -1840))
-			focus.name = "LEVIATHAN"
-			markers.append(focus.pos)
-			_spawn("Talon", Vector3(-520, 510, -1170))
-			_spawn("Wasp", Vector3(600, 390, -1240))
+			wave = 1
+			_spawn_boss_screen(0)
 		6:
 			markers.append(Vector3(0, 20, 0))
 		7:
@@ -7471,6 +7909,75 @@ func begin(which):
 			game.flight.pos.y = 1670.0
 			previous = game.flight.pos
 	if id < RADIO_OPENERS.size(): _radio(RADIO_OPENERS[id])
+
+func restore_checkpoint(saved_stage: int) -> bool:
+	## Rebuild a deterministic mission state from the last campaign milestone.
+	## Actor damage, payload count and position are intentionally not serialized.
+	if id < 0 or id > 5 or saved_stage <= 0:
+		return false
+	var max_stage = [ESCORT_LEGS - 1, RELAY_POSITIONS.size() - 1, INTERCEPT_GROUPS.size(), DEFENSE_GROUPS.size(), COURSE_POINTS.size() - 1, 3][id]
+	if saved_stage > max_stage: return false
+	_clear_hostiles(id == 2)
+	match id:
+		0:
+			if saved_stage >= ESCORT_LEGS: return false
+			escort_waypoint_index = saved_stage
+			stage = saved_stage
+			protected.pos = ESCORT_WAYPOINTS[saved_stage - 1]
+			protected.goal = ESCORT_WAYPOINTS[saved_stage]
+			protected.model.position = protected.pos
+			protected.hp = protected.max_hp
+			cargo_waiting = false
+			_spawn_escort_group(saved_stage)
+			objective = DATA[id].objective
+			_radio("Lark is moving to leg %d. Clear the hunters ahead." % (saved_stage + 1))
+		1:
+			_start_relay(saved_stage)
+			game.flight.pos = focus.pos + Vector3.UP * 180.0
+			previous = game.flight.pos
+			objective = DATA[id].objective
+			_radio("Relay %d marked. Clear defenders and land two payloads." % (saved_stage + 1))
+		2:
+			stage = saved_stage
+			wave = saved_stage
+			_spawn_intercept_group(saved_stage - 1)
+			objective = "Clear group %d of 3 before the timer runs out." % saved_stage
+			_radio("Control confirms group %d hostile. Clear the corridor." % saved_stage)
+		3:
+			wave = saved_stage - 1
+			_defense_wave()
+			objective = DATA[id].objective
+			_radio("Northstar, wave %d is inbound. Hold the tower." % wave)
+		4:
+			var cleared = clampi(saved_stage, 1, COURSE_POINTS.size() - 1)
+			stage = cleared
+			markers.assign(COURSE_POINTS.slice(cleared))
+			game.flight.pos = COURSE_POINTS[cleared - 1] + (COURSE_POINTS[cleared - 1] - COURSE_POINTS[cleared]).normalized() * 350.0 + Vector3.UP * 100.0
+			previous = game.flight.pos
+			objective = DATA[id].objective
+			_radio("Gate %d clear. Follow the next course marker." % cleared)
+		5:
+			if saved_stage <= 2:
+				wave = saved_stage + 1
+				stage = saved_stage
+				if saved_stage == 1:
+					_spawn_boss_screen(1)
+				else:
+					_start_boss()
+			else:
+				_start_boss()
+				focus.hp = focus.max_hp * 0.45
+				stage = 3
+				feedback_stage = 1
+				game.squad.reinforcements = true
+			if saved_stage == 1:
+				objective = "Clear Leviathan's second escort screen."
+			elif saved_stage == 2:
+				objective = DATA[id].objective
+			else:
+				objective = "Leviathan below half strength. Keep pressure on the carrier."
+				_radio("Leviathan's armor is failing. Finish the carrier.")
+	return true
 
 func _radio(line: String) -> void:
 	game.sound.say_radio(line)
@@ -7483,12 +7990,66 @@ func _spawn(kind, pos, role="fighter"):
 		unit.vel = pos.direction_to(goal) * 130.0
 	return unit
 
-func _defense_wave():
+func _clear_hostiles(clear_civilians: bool = false) -> void:
+	for u in game.squad.units.duplicate():
+		if u.team == 0 or (clear_civilians and u.team == 2):
+			game.squad.units.erase(u)
+			if is_instance_valid(u.model): u.model.queue_free()
+	game.squad.target = {}
+	roster.clear()
+
+func _spawn_group(kinds: Array, anchor: Vector3, role: String = "fighter") -> void:
+	var offsets = [Vector3(-900, 320, -1600), Vector3(750, 470, -2100), Vector3(-300, 640, -2700), Vector3(1250, 280, -3250), Vector3(-1400, 520, -3500)]
+	for i in kinds.size():
+		var pos = anchor + offsets[i % offsets.size()]
+		pos.y = maxf(pos.y, game.world.height_at(pos.x, pos.z) + 220.0)
+		_spawn(kinds[i], pos, role)
+
+func _spawn_escort_group(index: int) -> void:
+	_spawn_group(ESCORT_GROUPS[index], protected.pos, "hunter")
+
+func _start_relay(index: int) -> void:
+	relay_index = index
+	stage = index
+	relay_hits = 0
+	relay_zone_announced = false
+	var p: Vector2 = RELAY_POSITIONS[index]
+	var y = game.world.height_at(p.x, p.y)
+	focus = _spawn("Spire", Vector3(p.x, y + 4, p.y))
+	focus.name = "RELAY %d" % (index + 1)
+	focus.hp = RELAY_HEALTH
+	focus.max_hp = RELAY_HEALTH
+	relay_last_hp = focus.hp
+	markers.assign([focus.pos])
+	_spawn_group(RELAY_GUARDS[index], focus.pos)
+	game.combat.bombs = maxi(int(game.combat.bombs), 2)
+
+func _spawn_intercept_group(index: int) -> void:
+	roster.clear()
+	var start = game.squad.units.size()
+	_spawn_group(INTERCEPT_GROUPS[index], INTERCEPT_ANCHORS[index])
+	for i in range(start, game.squad.units.size()): roster.append(game.squad.units[i])
+	markers.clear()
+	for u in roster: markers.append(u.pos)
+
+func _spawn_boss_screen(index: int) -> void:
+	wave = index + 1
+	_spawn_group(BOSS_SCREEN_GROUPS[index], BOSS_SCREEN_ANCHORS[index])
+
+func _start_boss() -> void:
+	wave = 3
+	focus = _spawn("Leviathan", Vector3(100, 530, -1840))
+	focus.name = "LEVIATHAN"
+	focus.hp = focus.max_hp
+	markers.assign([focus.pos])
+
+func _defense_wave() -> void:
 	wave += 1
-	var sign_x = 1 if wave == 1 else -1
-	_spawn("Atlas" if wave == 1 else "Manta", Vector3(sign_x * 480, 370, -1280), "hunter")
-	_spawn("Talon", Vector3(-sign_x * 385, 535, -1450), "hunter")
-	if wave == 2: _spawn("Vector", Vector3(-520, 415, 1730), "hunter")
+	stage = wave
+	if wave > DEFENSE_GROUPS.size(): return
+	_spawn_group(DEFENSE_GROUPS[wave - 1], protected.pos, "hunter")
+	if wave > 1:
+		game.notify("Northstar attack wave %d / %d" % [wave, DEFENSE_GROUPS.size()])
 
 func _arena_wave():
 	wave += 1
@@ -7518,85 +8079,139 @@ func tick(dt):
 	var remaining = hostile_count()
 	match id:
 		0:
-			markers[0] = protected.pos
+			if markers.is_empty(): markers.assign([protected.pos, protected.goal])
+			else: markers[0] = protected.pos
 			if protected.hp <= 0:
 				end(false, "Lark was lost before reaching the beacon.")
 			elif protected.pos.distance_to(protected.goal) <= 180.0:
-				if protected.hp >= protected.max_hp * 0.5:
-					end(true, "Lark reached the beacon with her crew safe.")
+				if remaining > 0:
+					protected.pos = protected.goal
+					protected.model.position = protected.pos
+					protected.vel = Vector3.ZERO
+					cargo_waiting = true
 				else:
-					end(false, "Lark reached the beacon below half strength.")
+					if stage + 1 >= ESCORT_LEGS:
+						if protected.hp >= protected.max_hp * 0.5:
+							end(true, "Lark reached the beacon with her crew safe.")
+						else:
+							end(false, "Lark reached the beacon below half strength.")
+					else:
+						_clear_hostiles()
+						stage += 1
+						escort_waypoint_index = stage
+						protected.goal = ESCORT_WAYPOINTS[stage]
+						cargo_waiting = false
+						_spawn_escort_group(stage)
+						markers.assign([protected.pos, protected.goal])
+						game.notify("Lark cleared leg %d. Next route is open." % stage)
+						_radio("Leg %d clear. Lark is moving to the next waypoint." % stage)
 			elif time > limit + 18:
 				end(false, "Lark missed its pickup window.")
-			elif stage == 0 and time >= limit*0.48:
-				stage = 1
-				_spawn("Talon", protected.pos + Vector3(-290, 135, -1560), "hunter")
-				game.notify("Lark is halfway home. Another contact approaching.")
-				_radio("Another hunter is closing on Lark. Kite is moving to intercept.")
 		1:
 			var delta = focus.pos - game.flight.pos
 			var radius = float(game.tuning.combat.get("drop_radius", 135))
 			if Vector2(delta.x, delta.z).length() <= radius:
-				objective = "In the drop zone. Press H now."
-				if stage == 0:
-					stage = 1
-					_radio("Drop zone confirmed. Press H to release the payload.")
-			else: objective = DATA[id].objective
-			if focus.hp <= 0: end(true, "Relay offline. The island crews can transmit again.")
+				objective = "Relay %d/4. Drop %d more payloads." % [relay_index + 1, maxi(0, 2 - relay_hits)]
+				if not relay_zone_announced:
+					relay_zone_announced = true
+					_radio("Relay %d marked. Drop two payloads and clear defenders." % (relay_index + 1))
+			else: objective = "Relay %d/4. Clear defenders and drop payloads." % (relay_index + 1)
+			var payload_damage = relay_last_hp - focus.hp
+			if payload_damage >= 7000.0: relay_hits += 1
+			relay_last_hp = focus.hp
+			if focus.hp <= 0.0 and relay_hits < 2:
+				var relay_pos = focus.pos
+				focus = _spawn("Spire", relay_pos)
+				focus.name = "RELAY %d" % (relay_index + 1)
+				focus.max_hp = RELAY_HEALTH
+				focus.hp = RELAY_HEALTH if relay_hits == 0 else 9999.0
+				relay_last_hp = focus.hp
+			var relay_guards = 0
+			for u in game.squad.units:
+				if u.team == 0 and u.hp > 0 and u != focus: relay_guards += 1
+			if focus.hp <= 0 and relay_hits >= 2 and relay_guards == 0:
+				if relay_index + 1 >= RELAY_POSITIONS.size(): end(true, "All four relays are offline. Island communications are restored.")
+				else:
+					_clear_hostiles()
+					_start_relay(relay_index + 1)
+					game.notify("Relay %d offline. Payload stock checked for the next site." % relay_index)
+					_radio("Relay %d is offline. New coordinates are marked." % relay_index)
 			elif time >= limit: end(false, "The relay is still online. The flight window has closed.")
 		2:
 			if stage == 0:
-				markers[0] = roster[0].pos
+				if not roster.is_empty(): markers[0] = roster[0].pos
 				if time >= 3.5:
 					stage = 1
-					for u in roster:
-						u.team = 0
-						u.role = "fighter"
+					wave = 1
+					_clear_hostiles(true)
+					_spawn_intercept_group(0)
 					game.notify("Contacts identified. Corridor closed to civilian traffic.")
-					_radio("Control confirms hostiles. Clear the three aircraft from the corridor.")
-					objective = "Clear all three contacts before the timer runs out."
+					_radio("Control confirms group one hostile. Clear the corridor.")
+					objective = "Clear group 1 of 3 before the timer runs out."
 			else:
 				markers.clear()
 				for u in roster:
 					if u.hp > 0: markers.append(u.pos)
-				if remaining == 0: end(true, "The air corridor has reopened.")
+				if remaining == 0:
+					if wave >= INTERCEPT_GROUPS.size(): end(true, "All hostile groups are down. The corridor is open.")
+					else:
+						_clear_hostiles()
+						wave += 1
+						stage = wave
+						_spawn_intercept_group(wave - 1)
+						objective = "Clear group %d of 3 before the timer runs out." % wave
+						game.notify("Intercept group %d identified." % wave)
+						_radio("New hostile group %d. Clear the corridor." % wave)
 				elif time >= limit: end(false, "The formation crossed the patrol boundary.")
 		3:
 			if protected.hp <= 0: end(false, "The Northstar tower fell before relief arrived.")
-			elif wave == 2 and remaining == 0:
+			elif wave == DEFENSE_GROUPS.size() and remaining == 0:
 				end(true, "Northstar is secure. Relief has taken over.")
 			elif time >= limit:
-				if protected.hp >= protected.max_hp * 0.5:
-					end(true, "Northstar held until relief arrived.")
-				else:
-					end(false, "Northstar fell below half strength before relief.")
-			elif wave == 1 and (remaining == 0 or time >= limit * 0.46):
+				end(false, "Northstar fell below the relief window.")
+			elif remaining == 0 and wave < DEFENSE_GROUPS.size():
+				_clear_hostiles()
 				_defense_wave()
-				game.notify("Second wave approaching Northstar")
-				_radio("Northstar, second wave inbound. Kite is covering the approach.")
+				_radio("Northstar, attack wave %d inbound. Keep the tower standing." % wave)
 		4:
 			var gate = markers[0]
 			var nearest = previous
 			if previous.distance_squared_to(game.flight.pos) > 0.0001:
 				nearest = Geometry3D.get_closest_point_to_segment(gate, previous, game.flight.pos)
-			if nearest.distance_to(gate) <= game.tuning.mission.course_radius:
+			if nearest.distance_to(gate) <= game.tuning.mission.course_radius and absf(nearest.y - gate.y) <= 140.0:
 				stage += 1
 				markers.pop_front()
 				game.combat.score += 100
-				if markers.is_empty(): end(true, "All six gates cleared in order.")
+				if markers.is_empty(): end(true, "All eighteen gates cleared in order.")
 				else:
-					game.notify("Gate %d / 6 cleared" % stage)
-					if stage == 1: _radio("First gate clear. Hold this altitude for the next marker.")
-			elif time >= limit: end(false, "Time expired at gate %d of 6." % (stage + 1))
+					game.notify("Gate %d / %d cleared" % [stage, COURSE_POINTS.size()])
+					if stage in [6, 12]: _radio("Course leg %d clear. Follow the next terrain line." % (stage / 6 + 1))
+			elif time >= limit: end(false, "Time expired at gate %d of 18." % (stage + 1))
 		5:
-			markers[0] = focus.pos
-			if focus.hp <= 0: end(true, "Leviathan is down. The sky is clear.")
+			if stage < 2:
+				if time >= limit: end(false, "Leviathan's escorts left the airspace.")
+				elif remaining == 0:
+					_clear_hostiles()
+					if stage == 0:
+						_spawn_boss_screen(1)
+						stage = 1
+						objective = "Clear Leviathan's second escort screen."
+						game.notify("Second escort screen inbound.")
+						_radio("Second screen inbound. Break it to expose Leviathan.")
+					else:
+						_start_boss()
+						stage = 2
+						objective = DATA[id].objective
+						game.notify("Leviathan exposed. Weapons free.")
+						_radio("Leviathan exposed. Bring down the carrier.")
+			elif focus.hp <= 0: end(true, "Leviathan is down. The sky is clear.")
 			elif time >= limit: end(false, "Leviathan left the airspace.")
 			elif focus.hp <= focus.max_hp * 0.5 and feedback_stage == 0:
 				feedback_stage = 1
-				objective = "Leviathan is below half strength. Keep pressure on the carrier."
+				stage = 3
+				objective = "Leviathan below half strength. Keep pressure on the carrier."
 				game.notify("Leviathan is breaking apart. Stay on the carrier.")
-				_radio("Leviathan's armor is failing. Stay on target and finish the carrier.")
+				_radio("Leviathan's armor is failing. Finish the carrier.")
 		7:
 			if remaining == 0:
 				if arena_clock < 0:
@@ -7696,14 +8311,14 @@ func annotate():
 	var timer = "%02d:%02d" % [int(left / 60), left % 60]
 	match id:
 		0:
-			var route = maxf(1, cargo_departure - protected.goal.z)
-			var progress = clampi(roundi((cargo_departure - protected.pos.z) * 100 / route), 0, 100)
-			return "LARK %d%%   •   ROUTE %d%%" % [ceili(100 * protected.hp / protected.max_hp), progress]
-		1: return "PAYLOAD %d   •   %s" % [game.combat.bombs, timer]
-		2: return "CONTACTS %d   •   %s" % [3 if stage == 0 else hostile_count(), timer]
-		3: return "TOWER %d%%  •  WAVE %d/2  •  %s" % [ceili(100 * protected.hp / protected.max_hp), wave, timer]
-		4: return "GATES %d/6   •   %s" % [stage, timer]
-		5: return "CARRIER %d%%   •   %s" % [ceili(100 * focus.hp / focus.max_hp), timer]
+			return "LARK %d%%  •  LEG %d/%d" % [ceili(100 * protected.hp / protected.max_hp), stage + 1, ESCORT_LEGS]
+		1: return "RELAY %d/4  •  PAYLOAD %d/2  •  %s" % [relay_index + 1, relay_hits, timer]
+		2: return "GROUP %d/3  •  CONTACTS %d  •  %s" % [maxi(1, wave), hostile_count(), timer]
+		3: return "TOWER %d%%  •  WAVE %d/4  •  %s" % [ceili(100 * protected.hp / protected.max_hp), wave, timer]
+		4: return "GATES %d/18   •   %s" % [stage, timer]
+		5:
+			if stage < 2: return "SCREEN %d/2  •  CONTACTS %d  •  %s" % [wave, hostile_count(), timer]
+			return "CARRIER %d%%   •   %s" % [ceili(100 * focus.hp / focus.max_hp), timer]
 		7:
 			if arena_clock > 0: return "NEXT WAVE IN %ds" % ceili(arena_clock)
 			return "WAVE %02d   •   CONTACTS %d" % [wave, hostile_count()]
@@ -7883,6 +8498,41 @@ func clear_contacts():
 	for u in squad.units:
 		if u.team == 0: u.hp = 0
 
+func clear_relay_guards():
+	for u in squad.units:
+		if u.team == 0 and u != mission.focus: u.hp = 0
+
+func test_checkpoint_restore() -> void:
+	begin(0)
+	check(mission.restore_checkpoint(1), "escort checkpoint restores")
+	check(mission.stage == 1 and mission.protected.pos == mission.ESCORT_WAYPOINTS[0] and mission.protected.goal == mission.ESCORT_WAYPOINTS[1], "escort resumes at next deterministic leg")
+	check(mission.hostile_count() == mission.ESCORT_GROUPS[1].size(), "escort checkpoint rebuilds current hunter group")
+	begin(1)
+	check(mission.restore_checkpoint(1), "relay checkpoint restores")
+	check(mission.stage == 1 and mission.relay_index == 1 and Vector2(mission.focus.pos.x - flight.pos.x, mission.focus.pos.z - flight.pos.z).length() <= tuning.combat.drop_radius, "relay checkpoint rebuilds next site in its drop zone")
+	check(mission.focus.hp == mission.RELAY_HEALTH and mission.hostile_count() == mission.RELAY_GUARDS[1].size() + 1, "relay checkpoint rebuilds full site and defenders")
+	begin(2)
+	check(mission.restore_checkpoint(1), "intercept checkpoint restores")
+	check(mission.stage == 1 and mission.wave == 1 and mission.hostile_count() == mission.INTERCEPT_GROUPS[0].size(), "intercept checkpoint rebuilds first active group")
+	begin(3)
+	check(mission.restore_checkpoint(2), "defense second-wave checkpoint restores")
+	check(mission.wave == 2 and mission.stage == 2 and mission.hostile_count() == mission.DEFENSE_GROUPS[1].size(), "defense checkpoint has only second wave")
+	begin(4)
+	check(mission.restore_checkpoint(2), "course checkpoint restores")
+	check(mission.stage == 2 and mission.markers.size() == mission.COURSE_POINTS.size() - 2, "course checkpoint removes cleared gates")
+	check(flight.pos.distance_to(mission.markers[0]) > tuning.mission.course_radius, "course checkpoint starts before next gate")
+	begin(5)
+	check(mission.restore_checkpoint(1), "second escort screen checkpoint restores")
+	check(mission.stage == 1 and mission.wave == 2 and mission.hostile_count() == mission.BOSS_SCREEN_GROUPS[1].size(), "boss checkpoint rebuilds second screen")
+	begin(5)
+	check(mission.restore_checkpoint(2), "exposed carrier checkpoint restores")
+	check(mission.stage == 2 and mission.wave == 3 and mission.focus.hp == mission.focus.max_hp, "carrier checkpoint rebuilds exposed full-health phase")
+	begin(5)
+	check(mission.restore_checkpoint(3), "damaged carrier checkpoint restores")
+	check(mission.stage == 3 and mission.feedback_stage == 1 and is_equal_approx(mission.focus.hp / mission.focus.max_hp, 0.45), "carrier checkpoint rebuilds below-half phase")
+	begin(6)
+	check(not mission.restore_checkpoint(1), "non-campaign mode rejects checkpoint restore")
+
 func run():
 	tuning = JSON.parse_string(FileAccess.get_file_as_string("res://data/tuning.json"))
 	flight.cfg = tuning.flight
@@ -7898,50 +8548,68 @@ func run():
 	root.add_child(squad)
 	squad.setup(self)
 	mission.setup(self)
+	test_checkpoint_restore()
 	begin(0)
 	mission.protected.hp = 0
 	completed(false)
 	begin(0)
+	mission.stage = 2
+	mission.protected.goal = mission.ESCORT_WAYPOINTS[2]
 	mission.protected.pos = mission.protected.goal
+	clear_contacts()
 	mission.protected.hp = mission.protected.max_hp * 0.49
 	completed(false)
 	begin(0)
+	mission.stage = 2
+	mission.protected.goal = mission.ESCORT_WAYPOINTS[2]
 	mission.protected.pos = mission.protected.goal
+	clear_contacts()
 	mission.protected.hp = mission.protected.max_hp * 0.5
 	completed(true)
 	begin(0)
-	mission.time = mission.limit * 0.48
-	mission.tick(0.0)
-	check(mission.stage == 1 and radio_lines.size() == 2, "escort hunter callout")
-	mission.tick(0.0)
-	check(radio_lines.size() == 2, "escort callout is one-shot")
-	begin(0)
-	for frame in 3600:
-		squad.tick(1.0 / 60.0)
-		mission.tick(1.0 / 60.0)
-		if state == "result": break
+	mission.protected.pos = mission.protected.goal
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 1 and mission.hostile_count() == mission.ESCORT_GROUPS[1].size() and radio_lines.size() == 2, "escort advances after first waypoint group clears")
+	mission.protected.pos = mission.protected.goal
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 2 and mission.hostile_count() == mission.ESCORT_GROUPS[2].size(), "escort advances through second route leg")
+	mission.protected.pos = mission.protected.goal
+	clear_contacts()
 	completed(true)
 	begin(1)
-	mission.tick(181)
+	mission.tick(mission.limit + 1)
 	completed(false)
 	begin(1)
 	flight.pos = mission.focus.pos + Vector3.UP * 200
 	mission.tick(0.1)
-	check("Press H" in mission.objective and mission.stage == 1 and radio_lines.size() == 2, "zone prompt and radio callout")
+	check("Drop 2 more" in mission.objective and mission.stage == 0 and radio_lines.size() == 2, "zone prompt and radio callout")
 	mission.tick(0.1)
 	flight.pos = mission.focus.pos + Vector3.RIGHT * 1000
 	mission.tick(0.1)
 	flight.pos = mission.focus.pos + Vector3.UP * 200
 	mission.tick(0.1)
 	check(radio_lines.size() == 2, "drop-zone callout is one-shot")
-	mission.focus.hp = 0
-	completed(true)
+	mission.focus.hp -= 9999.0
+	mission.tick(0.1)
+	check(mission.relay_hits == 1 and mission.focus.hp > 0, "relay records first accurate payload hit")
+	mission.focus.hp -= 9999.0
+	clear_relay_guards()
+	mission.tick(0.1)
+	check(mission.relay_index == 1 and mission.stage == 1 and mission.hostile_count() > 0 and bombs >= 2, "relay transition requires payload pair and clears defenders")
 	begin(2)
 	check(mission.hostile_count() == 0 and mission.roster.size() == 3, "unidentified group")
 	mission.tick(4)
-	check(mission.hostile_count() == 3 and radio_lines.size() == 2, "identification and radio callout")
+	check(mission.hostile_count() == mission.INTERCEPT_GROUPS[0].size() and radio_lines.size() == 2, "identification and radio callout")
 	mission.tick(0.1)
 	check(radio_lines.size() == 2, "identification callout is one-shot")
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.wave == 2 and mission.hostile_count() == mission.INTERCEPT_GROUPS[1].size(), "intercept opens second group after first clears")
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.wave == 3 and mission.hostile_count() == mission.INTERCEPT_GROUPS[2].size(), "intercept opens final group after second clears")
 	clear_contacts()
 	completed(true)
 	begin(2)
@@ -7956,39 +8624,49 @@ func run():
 	mission.time = mission.limit
 	completed(false)
 	begin(3)
-	mission.protected.hp = mission.protected.max_hp * 0.5
-	mission.time = mission.limit
-	completed(true)
-	begin(3)
 	clear_contacts()
 	mission.tick(0.2)
-	check(mission.wave == 2 and mission.hostile_count() == 3 and radio_lines.size() == 2, "defense reinforcements and radio callout")
+	check(mission.wave == 2 and mission.stage == 2 and mission.hostile_count() == mission.DEFENSE_GROUPS[1].size() and radio_lines.size() == 2, "defense transitions only after first wave clears")
 	mission.tick(0.1)
 	check(radio_lines.size() == 2, "reinforcement callout is one-shot")
+	for next_wave in range(2, mission.DEFENSE_GROUPS.size()):
+		clear_contacts()
+		mission.tick(0.1)
+		check(mission.wave == next_wave + 1 and mission.hostile_count() == mission.DEFENSE_GROUPS[next_wave].size(), "defense phase %d spawns after previous wave clears" % (next_wave + 1))
 	clear_contacts()
 	completed(true)
 	begin(4)
 	mission.tick(mission.limit + 1)
 	completed(false)
 	begin(4)
-	for i in 6:
+	for i in mission.COURSE_POINTS.size():
 		flight.pos = mission.markers[0]
 		mission.tick(0.016)
 		check(mission.stage == i + 1, "gate %d" % i)
-		if i == 0: check(radio_lines.size() == 2, "course milestone radio callout")
+		if i == 5: check(radio_lines.size() == 2, "course leg radio callout")
 	completed(true)
 	begin(5)
 	mission.tick(mission.limit + 1)
 	completed(false)
 	begin(5)
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 1 and mission.hostile_count() == mission.BOSS_SCREEN_GROUPS[1].size(), "boss exposes second escort screen after first clears")
+	clear_contacts()
+	mission.tick(0.1)
+	check(mission.stage == 2 and mission.focus.kind == "Leviathan", "boss exposed after second escort screen")
 	mission.focus.hp = 0
 	completed(true)
 	begin(5)
+	clear_contacts()
+	mission.tick(0.1)
+	clear_contacts()
+	mission.tick(0.1)
 	mission.focus.hp = mission.focus.max_hp * 0.4
 	mission.tick(0.1)
-	check("below half strength" in mission.objective and radio_lines.size() == 2, "carrier damage feedback and radio callout")
+	check("below half strength" in mission.objective and mission.stage == 3 and radio_lines.size() == 4, "carrier damage feedback and radio callout")
 	mission.tick(0.1)
-	check(mission.feedback_stage == 1 and radio_lines.size() == 2, "carrier damage feedback is one-shot")
+	check(mission.feedback_stage == 1 and radio_lines.size() == 4, "carrier damage feedback is one-shot")
 	mission.focus.hp = 0
 	completed(true)
 	begin(6)
@@ -9399,11 +10077,12 @@ func resume_mission() -> int:
 func is_complete() -> bool:
 	return int(state.checkpoint) >= MISSION_IDS.size()
 
-func begin_sortie(mission_id: int) -> bool:
+func begin_sortie(mission_id: int, resume_checkpoint: bool = false) -> bool:
 	if not is_unlocked(mission_id):
 		return false
+	var saved_stage = int(state.checkpoint_stage) if resume_checkpoint and int(state.active_mission) == mission_id else 0
 	state.active_mission = mission_id
-	state.checkpoint_stage = 0
+	state.checkpoint_stage = saved_stage
 	state.outcomes[str(mission_id)] = "in_progress"
 	return true
 
@@ -9533,8 +10212,8 @@ binary_format/embed_pck=true
 binary_format/architecture="x86_64"
 application/modify_resources=true
 application/icon="res://icon.svg"
-application/file_version="1.0.0.0"
-application/product_version="1.0.0.0"
+application/file_version="1.2.0.0"
+application/product_version="1.2.0.0"
 application/product_name="Skybreak"
 application/file_description="Skybreak | Flight over Northstar"
 application/export_angle=2
@@ -9601,10 +10280,21 @@ func _initialize() -> void:
 	check(campaign.to_dict()["checkpoint_stage"] == 1, "stage checkpoint persists in memory")
 	check(campaign.finish_sortie(0, false), "record failed sortie")
 	check(campaign.resume_mission() == 0 and not campaign.is_unlocked(1), "failed sortie stays available")
-	check(campaign.finish_sortie(0, true), "record successful sortie")
-	check(campaign.is_unlocked(1) and campaign.resume_mission() == 1, "success unlocks next mission")
-	check(campaign.story_link_for(1).contains("Lark"), "story link follows prior outcome")
-	var persisted = campaign.to_dict()
+	var failed_save = campaign.to_dict()
+	var retry = Campaign.new()
+	retry.load_state(failed_save)
+	check(retry.resume_mission() == 0 and retry.to_dict()["checkpoint_stage"] == 1, "failed stage survives profile reload")
+	check(retry.begin_sortie(0, true), "begin failed sortie from saved checkpoint")
+	check(retry.to_dict()["checkpoint_stage"] == 1, "resume keeps saved stage")
+	check(retry.to_dict()["outcomes"]["0"] == "in_progress", "resume marks sortie in progress")
+	check(retry.begin_sortie(0), "explicit fresh start remains available")
+	check(retry.to_dict()["checkpoint_stage"] == 0, "fresh start clears saved stage")
+	check(retry.record_stage(0, 2), "fresh sortie can reach a later stage")
+	check(retry.finish_sortie(0, true), "record successful sortie")
+	check(retry.is_unlocked(1) and retry.resume_mission() == 1, "success unlocks next mission")
+	check(retry.to_dict()["checkpoint_stage"] == 0 and retry.to_dict()["active_mission"] == -1, "success clears active checkpoint")
+	check(retry.story_link_for(1).contains("Lark"), "story link follows prior outcome")
+	var persisted = retry.to_dict()
 	var restored = Campaign.new()
 	restored.load_state(persisted)
 	check(restored.is_unlocked(1) and restored.to_dict()["flags"].get("lark_safe", false), "checkpoint restores flags")
@@ -9651,6 +10341,156 @@ func _initialize() -> void:
 
 ````text
 uid://rclsrcjtinvn
+````
+
+### Skybreak/game/tests/hud_control_test.gd
+
+````gdscript
+extends SceneTree
+
+const HUD_CONTROLS = preload("res://ui/hud_controls.gd")
+
+class FakeFlight:
+	var speed := 190.0
+	var pos := Vector3(0, 1200, 0)
+	var heading := 0.0
+	var hp := 100.0
+	var throttle := 0.7
+	var fuel := 0.85
+	var grounded := true
+	var gear := false
+	var stall := false
+	var vel := Vector3.ZERO
+	var engine := 1.0
+	var wing := 1.0
+	var reserve := 1.0
+
+class FakeMission:
+	var markers: Array[Vector3] = []
+	var result := ""
+	var objective := "Protect the flight and reach the island beacon."
+	var time := 12.0
+	func info() -> Dictionary: return {"kind": "Escort"}
+	func annotate() -> String: return "STAGE 1 / 4"
+	func full_name() -> String: return "Glass Harbor"
+
+class FakeCombat:
+	var ammo := 240
+	var missiles := 4
+	var flares := 6
+	var score := 450
+	var hurt := 0.0
+	var incoming := false
+	var locked := false
+	var lock_progress := 0.0
+	var kills := 2
+
+class FakeSquad:
+	var units: Array = []
+	var target: Dictionary = {}
+	var wingman_order := "cover"
+	func has_wingmen() -> bool: return false
+
+class FakeInput:
+	var status := "offline"
+	var packet := {"light": true}
+	var preview
+	var last_video := 0
+
+class FakeSound:
+	var subtitle_line := ""
+
+class FakeWorld:
+	func height_at(_x: float, _z: float) -> float: return 0.0
+
+class FakePanel:
+	func binding_label(action: String) -> String: return "F1" if action.ends_with("help") else "R"
+
+class FakeGame:
+	var state := "playing"
+	var settings := {"hud_mode": 0, "subtitles": true, "preview": false, "gestures": false, "colorblind": 0}
+	var flight := FakeFlight.new()
+	var mission := FakeMission.new()
+	var combat := FakeCombat.new()
+	var squad := FakeSquad.new()
+	var input := FakeInput.new()
+	var sound := FakeSound.new()
+	var world := FakeWorld.new()
+	var controls := {}
+	var notice := ""
+	var notice_time := 0.0
+	var panel := FakePanel.new()
+	var hud
+
+var checks := 0
+var failures := 0
+var viewport: SubViewport
+var fake_game: FakeGame
+var hud
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func check(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		failures += 1
+		push_error(message)
+
+func fits(control: Control, viewport_size: Vector2i) -> bool:
+	var rect := control.get_global_rect()
+	return rect.size.x > 0 and rect.size.y > 0 and rect.position.x >= -1 and rect.position.y >= -1 and rect.end.x <= viewport_size.x + 1 and rect.end.y <= viewport_size.y + 1
+
+func _run() -> void:
+	fake_game = FakeGame.new()
+	viewport = SubViewport.new()
+	viewport.size = Vector2i(1600, 900)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(viewport)
+	hud = HUD_CONTROLS.new()
+	viewport.add_child(hud)
+	fake_game.hud = {"map_open": false, "board_open": false, "team_color": func(_team: int) -> Color: return Color.WHITE}
+	hud.setup(fake_game)
+	var sizes: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 900), Vector2i(1600, 1000), Vector2i(2560, 1080), Vector2i(3840, 2160)]
+	for viewport_size in sizes:
+		viewport.size = viewport_size
+		for frame in 2: await process_frame
+		check(viewport.size == viewport_size, "HUD viewport applies %s" % viewport_size)
+		check(hud.get_rect().size.is_equal_approx(Vector2(viewport_size)), "Native flight HUD fills %s" % viewport_size)
+		for mode in 3:
+			fake_game.settings.hud_mode = mode
+			hud.refresh_state()
+			for frame in 2: await process_frame
+			check(hud.full_group.visible == (mode == 0), "Full HUD group follows mode %d at %s" % [mode, viewport_size])
+			check(hud.minimal_group.visible == (mode == 1), "Minimal HUD group follows mode %d at %s" % [mode, viewport_size])
+			check(hud.off_objective_title.visible == (mode == 2), "Objective remains visible in Off mode at %s" % viewport_size)
+			check(fits(hud.full_group, viewport_size), "Full HUD group fits %s" % viewport_size)
+			check(fits(hud.minimal_group, viewport_size), "Minimal HUD group fits %s" % viewport_size)
+			check(fits(hud.vital_group, viewport_size), "Status HUD group fits %s" % viewport_size)
+		fake_game.hud.map_open = true
+		fake_game.settings.hud_mode = 0
+		hud.refresh_state()
+		for frame in 2: await process_frame
+		check(hud.map_panel.visible, "Sector map is available in Full HUD mode at %s" % viewport_size)
+		check(fits(hud.map_panel, viewport_size), "Sector map panel stays in bounds at %s" % viewport_size)
+		fake_game.hud.map_open = false
+		fake_game.hud.board_open = true
+		hud.refresh_state()
+		for frame in 2: await process_frame
+		check(hud.board_panel.visible, "Mission board is available at %s" % viewport_size)
+		check(fits(hud.board_panel, viewport_size), "Mission board stays in bounds at %s" % viewport_size)
+		fake_game.hud.board_open = false
+	print("HUD Control checks %d failures %d" % [checks, failures])
+	hud.free()
+	viewport.free()
+	await process_frame
+	quit(0 if failures == 0 else 1)
+````
+
+### Skybreak/game/tests/hud_control_test.gd.uid
+
+````text
+uid://bkedlqj17qqrk
 ````
 
 ### Skybreak/game/tests/input_test.gd
@@ -10208,6 +11048,241 @@ func run():
 uid://cyk3bn5hxwcxg
 ````
 
+### Skybreak/game/tests/ui_control_test.gd
+
+````gdscript
+extends SceneTree
+
+const CONTROL_SCREENS = preload("res://ui/control_screens.gd")
+const PANEL_SCRIPT = preload("res://ui/panel.gd")
+const MISSION_SCRIPT = preload("res://core/mission.gd")
+const INPUT_SCRIPT = preload("res://core/input.gd")
+
+class FakeCampaign extends RefCounted:
+	func is_unlocked(mission_id: int) -> bool:
+		return mission_id < 2
+	func story_link_for(_mission_id: int) -> String:
+		return ""
+
+class FakePilot extends RefCounted:
+	const HANGAR := ["Kestrel", "Wasp", "Vector", "Talon"]
+	const COSTS := [0, 350, 750, 1200]
+	const STATS := [[1.0, 1.0, 1.0], [0.97, 1.25, 0.94], [1.18, 1.0, 0.9], [1.0, 1.05, 1.2]]
+	var data := {"xp": 80, "credits": 120, "selected": "Kestrel", "cleared": [], "scores": [], "owned": ["Kestrel"], "upgrades": {}}
+	var payout := [0, 0]
+	var campaign := FakeCampaign.new()
+	func rank_name() -> String:
+		return "Cadet"
+	func level_of(_key: String) -> int:
+		return 1
+	func price(_key: String) -> int:
+		return 25
+
+class FakeMission extends RefCounted:
+	var DATA = MISSION_SCRIPT.DATA
+	var id := 0
+	var won := true
+	var result := "Objective complete"
+	var score := 250
+	func info() -> Dictionary:
+		return DATA[id]
+	func full_name() -> String:
+		return DATA[id].name
+
+class FakeFlight extends RefCounted:
+	var hp := 100.0
+	var crashed := false
+
+class FakeCombat extends RefCounted:
+	var kills := 2
+
+class FakeInput extends RefCounted:
+	var status := "offline"
+
+class FakeSound extends RefCounted:
+	func play_event(_event: String) -> void:
+		pass
+
+class FakeFleet extends RefCounted:
+	func make(_kind: String, _team: int) -> Node3D:
+		return Node3D.new()
+
+class FakeGame extends Node:
+	var settings: Dictionary = {}
+	var pilot := FakePilot.new()
+	var mission := FakeMission.new()
+	var flight := FakeFlight.new()
+	var combat := FakeCombat.new()
+	var input := FakeInput.new()
+	var sound := FakeSound.new()
+	var fleet := FakeFleet.new()
+	var testing := true
+	var state := "menu"
+	var retry_count := 0
+	func _init() -> void:
+		var tuning = JSON.parse_string(FileAccess.get_file_as_string("res://data/tuning.json"))
+		settings = tuning.defaults.duplicate(true)
+		settings.bindings = INPUT_SCRIPT.DEFAULT_BINDINGS.duplicate(true)
+	func retry_sortie() -> void:
+		retry_count += 1
+
+var checks := 0
+var failures := 0
+var game: FakeGame
+var panel
+
+func _initialize() -> void:
+	_run_and_finish.call_deferred()
+
+func _run_and_finish() -> void:
+	await run()
+	await process_frame
+	quit(0 if failures == 0 else 1)
+
+func check(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		failures += 1
+		push_error(message)
+
+func controls_below(node: Node) -> Array[Control]:
+	var result: Array[Control] = []
+	for child in node.get_children():
+		if child is Control:
+			result.append(child)
+		result.append_array(controls_below(child))
+	return result
+
+func is_inside_scroll_container(node: Node, stop_at: Node) -> bool:
+	var ancestor := node.get_parent()
+	while ancestor != null and ancestor != stop_at:
+		if ancestor is ScrollContainer:
+			return true
+		ancestor = ancestor.get_parent()
+	return false
+
+func control_fits_viewport(control: Control, viewport_size: Vector2i) -> bool:
+	var rect := control.get_global_rect()
+	return rect.size.x > 0.0 and rect.size.y > 0.0 and rect.position.x >= -0.5 and rect.position.y >= -0.5 and rect.end.x <= float(viewport_size.x) + 0.5 and rect.end.y <= float(viewport_size.y) + 0.5
+
+func check_page_basics(screens: Control, page: String) -> void:
+	check(screens.current_page == page, "Native UI did not build page %s" % page)
+	check(screens.theme != null, "Shared UI theme missing on %s" % page)
+	var buttons: Array[Button] = []
+	var home_preview: SubViewportContainer
+	for control in controls_below(screens):
+		if control is Button:
+			buttons.append(control)
+		if page == "home" and control is SubViewportContainer:
+			home_preview = control
+	check(not buttons.is_empty(), "Page %s has no native Button" % page)
+	var focusable := false
+	for button in buttons:
+		if button.focus_mode != Control.FOCUS_NONE and button.is_visible_in_tree():
+			focusable = true
+	check(focusable, "Page %s has no keyboard/gamepad focus target" % page)
+	if page == "home":
+		check(home_preview != null, "Home screen is missing its live aircraft preview")
+		if home_preview != null:
+			check(home_preview.get("kind") == game.pilot.data.selected, "Home aircraft preview matches the selected airframe")
+			check(home_preview.get("viewport") != null, "Home aircraft preview creates its 3D viewport")
+			check(home_preview.get("model") != null, "Home aircraft preview creates the selected aircraft model")
+
+func check_page_bounds(screens: Control, page: String, viewport_size: Vector2i) -> void:
+	var visible_buttons := 0
+	for control in controls_below(screens):
+		if control is Button and control.is_visible_in_tree() and not is_inside_scroll_container(control, screens):
+			visible_buttons += 1
+			check(control_fits_viewport(control, viewport_size), "Button '%s' on %s stays inside %s viewport" % [control.text, page, viewport_size])
+	check(visible_buttons > 0, "Page %s has a representative unclipped action at %s" % [page, viewport_size])
+
+func count_locked_missions(screens: Control) -> int:
+	var locked_count := 0
+	for control in controls_below(screens):
+		if control is Button and control.text.contains("LOCKED"):
+			locked_count += 1
+			check(control.disabled, "Locked campaign mission is presented as disabled")
+	return locked_count
+
+func run() -> void:
+	game = FakeGame.new()
+	root.add_child(game)
+	var layout_viewport := SubViewport.new()
+	layout_viewport.size = Vector2i(1600, 900)
+	layout_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(layout_viewport)
+	panel = PANEL_SCRIPT.new()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layout_viewport.add_child(panel)
+	panel.game = game
+	panel.setup(game)
+	var screens = panel.control_screens
+	var expected_pages: Array[String] = ["splash", "home", "campaign", "briefing", "loadout", "hangar", "loading", "pause", "quit", "result", "settings", "credits", "help", "bindings", "bindings_keyboard", "bindings_gamepad", "bindings_system"]
+	for page in expected_pages:
+		check(screens.owns_page(page), "Native Control layer does not own %s" % page)
+	for page in ["home", "campaign", "briefing", "pause", "quit", "result", "settings", "credits"]:
+		panel.show_page(page)
+		for i in 2:
+			await process_frame
+		check_page_basics(screens, page)
+	var viewport_sizes: Array[Vector2i] = [Vector2i(1280, 720), Vector2i(1600, 1000), Vector2i(2560, 1080), Vector2i(3840, 2160)]
+	for viewport_size in viewport_sizes:
+		layout_viewport.size = viewport_size
+		for i in 2:
+			await process_frame
+		check(layout_viewport.size == viewport_size, "Offscreen viewport applies requested size %s (got %s)" % [viewport_size, layout_viewport.size])
+		check(panel.get_rect().size.is_equal_approx(Vector2(viewport_size)), "UI overlay fills %s root viewport" % viewport_size)
+		for page in expected_pages:
+			panel.show_page(page)
+			for i in 2:
+				await process_frame
+			check_page_bounds(screens, page, viewport_size)
+	game.settings.ui_scale = 1.3
+	screens._apply_ui_scale()
+	check(is_equal_approx(screens.theme.default_base_scale, 1.3), "UI scale preference did not reach the shared theme")
+	check(screens.scale == Vector2.ONE, "UI scaling changed the full-screen overlay transform")
+	game.settings.bindings = {"system_keys": {"fullscreen": KEY_F12}, "system_pad": {"pause": 9}}
+	var keyboard_prompt: String = screens._prompt_text("KEYBOARD")
+	var gamepad_prompt: String = screens._prompt_text("GAMEPAD")
+	check(keyboard_prompt.contains("F12 FULLSCREEN"), "Keyboard prompt follows the active fullscreen binding")
+	check(gamepad_prompt.contains("LB PAUSE"), "Gamepad prompt follows the active pause binding")
+	screens._input(InputEventJoypadButton.new())
+	check(screens.input_device == "GAMEPAD", "Gamepad activity changes the visible prompt device")
+	screens._input(InputEventMouseMotion.new())
+	check(screens.input_device == "MOUSE", "Mouse activity changes the visible prompt device")
+	panel.show_page("campaign")
+	for i in 2:
+		await process_frame
+	var locked_count := count_locked_missions(screens)
+	check(locked_count == 4, "Campaign list identifies all locked missions")
+	panel.activate("retry")
+	check(game.retry_count == 1, "Fly Again retry action did not reach the game flow")
+	print("UI Control checks %d failures %d" % [checks, failures])
+	panel.show_page("")
+	var focused_control := layout_viewport.gui_get_focus_owner()
+	if focused_control != null:
+		focused_control.release_focus()
+	focused_control = null
+	for i in 2:
+		await process_frame
+	screens.theme = null
+	panel.free()
+	game.free()
+	layout_viewport.free()
+	panel = null
+	game = null
+	screens = null
+	layout_viewport = null
+	for i in 3:
+		await process_frame
+````
+
+### Skybreak/game/tests/ui_control_test.gd.uid
+
+````text
+uid://oigeqhwc45na
+````
+
 ### Skybreak/game/tests/visual.gd
 
 ````gdscript
@@ -10397,7 +11472,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 LISTING = ROOT / 'docs/Source.md'
 OUTPUT = ROOT / 'build/Skybreak-Windows.zip'
-START = ['README.md', 'requirements.txt', 'Play Skybreak.cmd', 'Fly with hands.cmd',
+START = ['README.md', 'LICENSE.txt', 'requirements.txt', 'Play Skybreak.cmd', 'Fly with hands.cmd',
          'build/Skybreak.exe', '.gitignore']
 LANGUAGES = {'.gd': 'gdscript', '.gdshader': 'glsl', '.godot': 'ini', '.cfg': 'ini',
              '.tscn': 'ini', '.py': 'python', '.ps1': 'powershell', '.cmd': 'bat',
@@ -10492,18 +11567,18 @@ RequestExecutionLevel user
 !define MUI_ICON "..\game\icon.ico"
 !define MUI_UNICON "..\game\icon.ico"
 !define PRODUCT_NAME "Skybreak"
-!define PRODUCT_VERSION "1.1.0"
+!define PRODUCT_VERSION "1.2.0"
 !define PRODUCT_KEY "Software\Skybreak"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Skybreak"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 OutFile "..\build\Skybreak-Setup.exe"
-VIProductVersion "1.1.0.0"
+VIProductVersion "1.2.0.0"
 VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey "FileVersion" "1.1.0.0"
+VIAddVersionKey "FileVersion" "1.2.0.0"
 VIAddVersionKey "FileDescription" "Skybreak Windows Installer"
-VIAddVersionKey "LegalCopyright" "Made by GPT 6.3 Astra xhigh"
+VIAddVersionKey "LegalCopyright" "Project originals all rights reserved. See LICENSE.txt."
 InstallDir "$LOCALAPPDATA\Programs\Skybreak"
 InstallDirRegKey HKCU "${PRODUCT_KEY}" "InstallDir"
 ShowInstDetails show
@@ -10528,6 +11603,7 @@ Section "Skybreak" SEC_GAME
   SetOutPath "$INSTDIR"
   File "..\build\Skybreak.exe"
   File "..\docs\Installed-Guide.txt"
+  File "..\LICENSE.txt"
 
   CreateDirectory "$INSTDIR\docs"
   SetOutPath "$INSTDIR\docs"
@@ -10569,6 +11645,7 @@ Section "Uninstall"
   Delete "$INSTDIR\docs\Mono-OFL.txt"
   RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\Installed-Guide.txt"
+  Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Skybreak.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
@@ -10599,7 +11676,7 @@ try {
         }
         Write-Host $File (Get-Content -LiteralPath $log -Tail 1)
     }
-    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/wingman_command_test.gd','tests/graphics_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/campaign_test.gd','tests/mission_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
+    foreach ($case in @('tests/flight_test.gd','tests/input_test.gd','tests/wingman_command_test.gd','tests/graphics_test.gd','tests/profile_test.gd','tests/save_store_test.gd','tests/campaign_test.gd','tests/mission_test.gd','tests/ui_control_test.gd','tests/hud_control_test.gd','art/fleet_test.gd','art/check_combat.gd','audio/test_audio.gd','tests/smoke.gd','tests/training.gd')) {
         Invoke-FlightTest $case
     }
     if ($Graphics) { Invoke-FlightTest 'tests/smoke.gd' -Render }

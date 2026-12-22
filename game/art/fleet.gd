@@ -222,6 +222,35 @@ func _loft(sections, base: Color, offset=Vector3.ZERO, count=20, exponent=1.0):
 			batch.tri(last[i],row[i],row[k],col,ln[i],ns[i],ns[k])
 			batch.tri(row[k],last[k],last[i],col,ns[k],ln[k],ln[i])
 
+# Add thin, circumferential access-panel breaks while retaining the lofted
+# fuselage contour. The simplified LOD keeps its original lower section count.
+func _panel_seams(sections: Array, stations: Array, half_width: float) -> Array:
+	if simple:
+		return sections
+	var result: Array = []
+	for i in sections.size():
+		var section = sections[i]
+		if not stations.has(float(section[0])) or i == 0 or i == sections.size()-1:
+			result.append(section)
+			continue
+		var previous = sections[i-1]
+		var following = sections[i+1]
+		var before_t = (float(section[0])-half_width-float(previous[0])) / maxf(0.0001,float(section[0])-float(previous[0]))
+		var after_t = (float(section[0])+half_width-float(section[0])) / maxf(0.0001,float(following[0])-float(section[0]))
+		var before = [float(section[0])-half_width,
+			lerpf(float(previous[1]),float(section[1]),before_t),
+			lerpf(float(previous[2]),float(section[2]),before_t),
+			lerpf(float(previous[3]),float(section[3]),before_t),SEAM]
+		var after = [float(section[0])+half_width,
+			lerpf(float(section[1]),float(following[1]),after_t),
+			lerpf(float(section[2]),float(following[2]),after_t),
+			lerpf(float(section[3]),float(following[3]),after_t)]
+		if section.size()>4:
+			after.append(section[4])
+		result.append(before)
+		result.append(after)
+	return result
+
 # A tapered barrel of arbitrary orientation, used for the wheel hubs and moving parts.
 func _tube(a: Vector3,b: Vector3,r: float,r2: float,col: Color,n=10):
 	var d = a.direction_to(b)
@@ -443,6 +472,9 @@ func _fighter(kind):
 		[-1.91,0.894,0.704,0.071],[-0.85,1.08,0.712,0.067],[0.76,1.196,0.675,0.054],
 		[2.2,1.24,0.595,0.03],[3.91,1.184,0.53,0.016],[5.21,0.97,0.452,-0.016],
 		[5.87,0.78,0.337,-0.026,trim],[6.25,0.511,0.23,-0.073,trim],[6.95,0.152,0.16,-0.1,STEEL]]
+	# Narrow dark breaks around service access zones add a readable panel scale
+	# to the otherwise broad fuselage while preserving its smooth lofted contour.
+	body = _panel_seams(body,[-4.46,-0.85,3.91],0.028)
 	for p in body:
 		p[0] *= length
 		p[1] *= width

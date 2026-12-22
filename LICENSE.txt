@@ -1,0 +1,7 @@
+Skybreak project originals — all rights reserved
+
+This repository and its source are publicly viewable and downloadable. The released Windows game may be downloaded and played as distributed. Public access does not grant permission to reuse, modify, publish, sell, or redistribute project-created source code, game content, artwork, music, or other original materials. All rights in those materials are reserved by their respective rights holders.
+
+Third-party software, fonts, models, and other materials retain the separate terms identified in docs/Assets.md and the accompanying notices. This notice does not change those terms.
+
+Project attribution: Made by GPT 6.3 Astra xhigh.

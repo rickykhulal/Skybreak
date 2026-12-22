@@ -2,9 +2,9 @@
 
 **Made by GPT 6.3 Astra xhigh**
 
-**[Current public Windows ZIP (v1.0.0)](https://github.com/rickykhulal/flight-simu/releases/latest/download/Skybreak-Windows.zip)** · [Releases and checksums](https://github.com/rickykhulal/flight-simu/releases)
+**[Download Skybreak 1.2.0 for Windows (portable ZIP)](https://github.com/rickykhulal/flight-simu/releases/latest/download/Skybreak-Windows.zip)** · [Setup installer, release notes and checksums](https://github.com/rickykhulal/flight-simu/releases/latest)
 
-The public release is still v1.0.0. Newer workspace changes have not been published. The original game source, artwork and music have no public reuse licence yet, so the existing download does not grant rights to reuse those works. See [Assets and licenses](docs/Assets.md). The updated package will be published after the final title and licence are chosen.
+Skybreak is the current working title. Public source and Windows downloads are available from the [Skybreak GitHub repository](https://github.com/rickykhulal/flight-simu). Project-created source code, game content, artwork and music are reserved under [LICENSE.txt](LICENSE.txt) and are not licensed for reuse. Third-party materials retain their separate terms in [Assets and licenses](docs/Assets.md).
 
 A single-player flight game for 64-bit Windows. Learn the controls in Flight School, explore the islands in Free Flight, fly six campaign sorties, or try for a personal best in Dogfight Arena. Keyboard controls work immediately. A gamepad and webcam are optional.
 
@@ -79,7 +79,7 @@ In **Settings → Controls → Configure bindings**, remap keyboard axes, combat
 | Ashen Gate | Follow the gold marker. Use H when the drop prompt appears. |
 | First Light | Wait for identification and clear the three contacts before time runs out. |
 | Iron Veil | Keep Northstar above half strength through two waves or until relief arrives. |
-| Low Current | Fly through the six gates in sequence. Use the next highlighted marker. |
+| Low Current | Fly through 18 gates across three linked stages. Use the next highlighted marker. |
 | Skyfall | Defeat Leviathan before it leaves the islands. |
 
 Dogfight Arena resupplies you between waves and keeps your five highest scores. In **Hangar**, spend credits on the Wasp, Vector or Talon, or equip the starter Kestrel. Speed, armor, missile and flare upgrades each have four levels. XP advances your rank. Free Flight awards no progression. The difficulty choices are Arcade, Normal and Realistic.

@@ -21,6 +21,13 @@ func _check():
 			assert(child.mesh.get_aabb().size.is_finite())
 		assert(far_count>0 and far_count<near_count)
 		fleet.animate(model,0.016,{"yaw":1.0,"pitch":1.0,"roll":1.0,"boost":true},1.0,1.0)
+		if kind in ["Kestrel","Wasp","Vector","Talon"]:
+			var body_colors: PackedColorArray = model.get_node("Body").mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+			var panel_seam_vertices = 0
+			for color in body_colors:
+				if absf(color.r-Fleet.SEAM.r)<0.01 and absf(color.g-Fleet.SEAM.g)<0.01 and absf(color.b-Fleet.SEAM.b)<0.01:
+					panel_seam_vertices += 1
+			assert(panel_seam_vertices >= 500, kind+" full-detail fuselage has three access-panel seams")
 		if kind=="Kestrel":
 			assert(model.get_node("Left").rotation.x>0 and model.get_node("Right").rotation.x<0)
 			assert(abs(model.get_node("Rudder").rotation.y)>0.1)

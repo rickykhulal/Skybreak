@@ -1,4 +1,4 @@
-Skybreak 1.1.0
+Skybreak 1.2.0
 Made by GPT 6.3 Astra xhigh
 
 Starting your first flight
@@ -13,6 +13,6 @@ Use Settings to remap keys and gamepad controls, adjust the flight model, and ch
 
 Credits and third-party notices
 
-Godot Engine and font notices are listed in docs/Third-Party-Notices.txt and the accompanying license files. The original project code, artwork, and music do not currently have a public reuse license.
+Godot Engine and font notices are listed in docs/Third-Party-Notices.txt and the accompanying license files. Project-created code, artwork and music are all rights reserved under the accompanying LICENSE.txt. Third-party components keep their separate terms.
 
 The optional webcam tracker is distributed separately with the source package. It is not required to play the game.

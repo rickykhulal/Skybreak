@@ -132,8 +132,7 @@ func _footer() -> Control:
 	var tracker := _label(tracker_text, 13, tracker_color)
 	tracker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(tracker)
-	var hints := {"KEYBOARD": "ENTER SELECT   /   ESC BACK   /   F11 FULLSCREEN", "MOUSE": "CLICK SELECT   /   ESC BACK", "GAMEPAD": "A SELECT   /   B BACK   /   START PAUSE"}
-	prompt_label = _label(hints[input_device], 13, MUTED)
+	prompt_label = _label(_prompt_text(input_device), 13, MUTED)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(prompt_label)
 	return row
@@ -147,8 +146,39 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey:
 		input_device = "KEYBOARD"
 	if prior != input_device and is_instance_valid(prompt_label):
-		var hints := {"KEYBOARD": "ENTER SELECT   /   ESC BACK   /   F11 FULLSCREEN", "MOUSE": "CLICK SELECT   /   ESC BACK", "GAMEPAD": "A SELECT   /   B BACK   /   START PAUSE"}
-		prompt_label.text = hints[input_device]
+		prompt_label.text = _prompt_text(input_device)
+
+func _prompt_text(device: String) -> String:
+	if device == "MOUSE":
+		return "CLICK SELECT   /   ESC BACK"
+	if device == "GAMEPAD":
+		return "%s SELECT   /   %s BACK   /   %s PAUSE" % [
+			_input_action_label("ui_accept", device, "A"),
+			_input_action_label("ui_cancel", device, "B"),
+			_system_binding_label("system_pad", "pause", "START")]
+	return "%s SELECT   /   %s BACK   /   %s FULLSCREEN" % [
+		_input_action_label("ui_accept", device, "ENTER"),
+		_input_action_label("ui_cancel", device, "ESC"),
+		_system_binding_label("system_keys", "fullscreen", "F11")]
+
+func _input_action_label(action: String, device: String, fallback: String) -> String:
+	for event in InputMap.action_get_events(action):
+		if device == "KEYBOARD" and event is InputEventKey and event.keycode > 0:
+			return OS.get_keycode_string(event.keycode)
+		if device == "GAMEPAD" and event is InputEventJoypadButton:
+			return panel.pad_button_name(event.button_index)
+	return fallback
+
+func _system_binding_label(group: String, slot: String, fallback: String) -> String:
+	var bindings: Dictionary = game.settings.get("bindings", {})
+	var group_bindings: Dictionary = bindings.get(group, {})
+	if not group_bindings.has(slot):
+		return fallback
+	if group == "system_pad":
+		var button_id := int(group_bindings[slot])
+		return panel.pad_button_name(button_id) if button_id >= 0 else "Unbound"
+	var keycode := int(group_bindings[slot])
+	return OS.get_keycode_string(keycode) if keycode > 0 else "Unbound"
 
 func _home(body: Control) -> void:
 	var split := HBoxContainer.new()
@@ -189,14 +219,22 @@ func _home(body: Control) -> void:
 	hero_style.content_margin_bottom = 20.0
 	hero_panel.add_theme_stylebox_override("panel", hero_style)
 	var hero := VBoxContainer.new()
-	hero.alignment = BoxContainer.ALIGNMENT_END
+	hero.alignment = BoxContainer.ALIGNMENT_CENTER
 	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	hero.add_theme_constant_override("separation", 7)
 	hero_panel.add_child(hero)
 	split.add_child(hero_panel)
 	var eyebrow := _label("ACTIVE AIRCRAFT", 14, WHITE)
 	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hero.add_child(eyebrow)
+	var preview := AircraftPreview.new()
+	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	preview.custom_minimum_size = Vector2(280, 300)
+	preview.game = game
+	preview.kind = game.pilot.data.selected
+	hero.add_child(preview)
 	var airframe := _label(game.pilot.data.selected.to_upper(), 39, WHITE, true)
 	airframe.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hero.add_child(airframe)
@@ -222,9 +260,14 @@ func _campaign(body: Control) -> void:
 	area.add_child(list)
 	for i in 6:
 		var data = game.mission.DATA[i]
-		var state = "CLEARED" if i in game.pilot.data.cleared else data.kind
+		var cleared: bool = i in game.pilot.data.cleared
+		var unlocked: bool = cleared or game.pilot.campaign.is_unlocked(i)
+		var state = "CLEARED" if cleared else (data.kind if unlocked else "LOCKED")
 		var button := _button("0%d   %s   /   %s" % [i + 1, data.name, state], i == 0)
 		button.custom_minimum_size.y = 54
+		button.disabled = not unlocked
+		if not unlocked:
+			button.tooltip_text = "Complete the previous sortie to unlock this flight."
 		button.pressed.connect(_activate.bind("brief/" + str(i)))
 		list.add_child(button)
 	var map := MissionMap.new()
@@ -527,9 +570,10 @@ func _bindings(body: Control, device: String) -> void:
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	content.add_child(actions)
-	var reset := _button("RESTORE DEFAULTS", false)
-	reset.pressed.connect(_activate.bind("reset_system" if device == "system" else ("reset_gamepad" if device == "gamepad" else "reset_keyboard")))
-	if device != "hub": actions.add_child(reset)
+	if device != "hub":
+		var reset := _button("RESTORE DEFAULTS", false)
+		reset.pressed.connect(_activate.bind("reset_system" if device == "system" else ("reset_gamepad" if device == "gamepad" else "reset_keyboard")))
+		actions.add_child(reset)
 	var back := _button("BACK", true)
 	back.pressed.connect(_activate.bind("back"))
 	actions.add_child(back)
@@ -579,7 +623,7 @@ func _result(body: Control) -> void:
 		next.pressed.connect(_activate.bind("next"))
 		actions.add_child(next)
 	var retry := _button("FLY AGAIN", false)
-	retry.pressed.connect(_activate.bind("again"))
+	retry.pressed.connect(_activate.bind("retry"))
 	actions.add_child(retry)
 	var home := _button("MAIN MENU", false)
 	home.pressed.connect(_activate.bind("home"))

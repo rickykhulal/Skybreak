@@ -76,11 +76,12 @@ func resume_mission() -> int:
 func is_complete() -> bool:
 	return int(state.checkpoint) >= MISSION_IDS.size()
 
-func begin_sortie(mission_id: int) -> bool:
+func begin_sortie(mission_id: int, resume_checkpoint: bool = false) -> bool:
 	if not is_unlocked(mission_id):
 		return false
+	var saved_stage = int(state.checkpoint_stage) if resume_checkpoint and int(state.active_mission) == mission_id else 0
 	state.active_mission = mission_id
-	state.checkpoint_stage = 0
+	state.checkpoint_stage = saved_stage
 	state.outcomes[str(mission_id)] = "in_progress"
 	return true
 

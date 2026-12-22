@@ -8,7 +8,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 LISTING = ROOT / 'docs/Source.md'
 OUTPUT = ROOT / 'build/Skybreak-Windows.zip'
-START = ['README.md', 'requirements.txt', 'Play Skybreak.cmd', 'Fly with hands.cmd',
+START = ['README.md', 'LICENSE.txt', 'requirements.txt', 'Play Skybreak.cmd', 'Fly with hands.cmd',
          'build/Skybreak.exe', '.gitignore']
 LANGUAGES = {'.gd': 'gdscript', '.gdshader': 'glsl', '.godot': 'ini', '.cfg': 'ini',
              '.tscn': 'ini', '.py': 'python', '.ps1': 'powershell', '.cmd': 'bat',
